@@ -302,3 +302,37 @@ C1, C2, C3, C9, C10, C11 or C12 failing refuses the change. C5 or C8 failing
 means the reading does not do what it was built for and is not shipped. The
 rule audit (`ml/rule_audit.py`) is re-run on the audit corpus with the
 after-engine (the CI guard requires the measurement of every scoring rule).
+
+---
+
+## AMENDMENT 1 — 2026-12-18, the genuine population corrected (everything above is as committed in `3595a5f`)
+
+**How it was found, stated first.** The amendment was written after the first
+138 rows of the Mac after-pass (torch live) had been read: 10 FAKE_CERTAIN and
+4 WARNING among the "attested" CD tracks, every one from *Tidy F.C. Annual 2002*,
+Second Half. The corpus note (`fd-attested-cd/CORPUS_NOTE.txt`) says those 15
+tracks are an **attested disc of lossy lineage** (the pressed CD was mastered
+from lossy material, AccurateRip 15/15): **never a genuine control**. They were
+in the calibration population above by my error, counted in "attested 137";
+the genuine controls of that corpus are 122.
+
+**What changes.** The labelled genuine population is **1,274** (AC-3 and WMA:
+1,232 at 48 kHz or below; trajectory 1,176). Recomputed without the 15:
+
+| statistic | n | median | p99 | p99.9 | max |
+|---|---|---|---|---|---|
+| AC-3 | 1,232 | 1.177 | 1.362 | 1.434 | 1.449 |
+| WMA | 1,232 | 1.184 | 1.381 | 1.473 | 8.411 |
+| trajectory | 1,176 | 0.003 | 0.021 | 0.036 | 0.093 |
+
+Equal to the committed figures at the printed precision; the 15 read at most
+1.32 (AC-3), 1.27 (WMA), 0.008 (trajectory). **No bar moves.**
+
+**Criteria.** C1, C2 and C3 are read on the 1,274. The 15 Second Half tracks
+are reported apart, as the reference case they are: verdict moves before/after,
+with the reason. The 2.6.1 engine already convicts most of them (on the 15.5 kHz
+wall, Rules 1, 2 and 12); that is not a result of this change and is not
+counted for or against it.
+
+**Passes.** No pass result other than those 138 rows had been read. The passes
+compute the same files either way; only the accounting above changes.
