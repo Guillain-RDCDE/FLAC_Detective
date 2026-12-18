@@ -336,3 +336,22 @@ counted for or against it.
 
 **Passes.** No pass result other than those 138 rows had been read. The passes
 compute the same files either way; only the accounting above changes.
+
+## AMENDMENT 2 — 2026-12-18, the v2 genuine count corrected (everything above is as committed in `a1f21ea`)
+
+Checking every labelled set against its own notes after Amendment 1: the v2
+list was built from the exchange's raw key (59 "genuine"), not from its
+adjudications. Three of those are not genuine controls: 0197 (adjudicated a
+fake, MP2) and 0386, 0469 (unverifiable), as corrected once already on
+2026-09-27 (`ml/exchange/V2_GENUINE_COUNT_CORRECTION_2026-09-27.md`). The
+same error, made again. They read 1.17 / 1.12-1.20 (AC-3), 1.19-1.26 (WMA),
+0.001-0.011 (trajectory): none is a maximum.
+
+The labelled genuine population is **1,271** (certified 877, wild 144,
+attested controls 122, v2 56, bench CDs 34, hi-res 26, full-length 12); AC-3
+and WMA on the 1,229 at 48 kHz or below, trajectory on 1,173. Every figure of
+the Amendment 1 table is unchanged at its printed precision. No bar moves.
+C1, C2 and C3 are read on the 1,271; the three v2 files are reported apart
+(0197 among the fakes).
+
+No pass result had been read since Amendment 1.
