@@ -5,7 +5,7 @@ those leave ~0 heuristic score and R12's capped +30 lands exactly on AUTHENTIC
 (30, one short of WARNING). The floor lifts a *confident* detection on an
 otherwise-silent file just to WARNING — never beyond, never below the normal
 value, and only above the reliability gate. These tests pin that behaviour with a
-fake model whose probability is controllable, so no real TorchScript/audio is
+fake model whose probability is controllable, so no real CNN/audio is
 needed. See ``ml_classifier._WARNING_FLOOR_P`` and ml/calibrate_r12_threshold.py.
 """
 

@@ -184,8 +184,10 @@ def side_dead_run(data: np.ndarray, sample_rate: int) -> tuple[float, float]:
     if data.ndim < 2 or data.shape[1] < 2:
         return float("nan"), 0.0
 
-    left = data[:, 0].astype(np.float64)
-    right = data[:, 1].astype(np.float64)
+    # copy=False: the cache already holds float64, and a forced copy of each
+    # channel of a long track was two arrays the size of the file for nothing.
+    left = data[:, 0].astype(np.float64, copy=False)
+    right = data[:, 1].astype(np.float64, copy=False)
     mid_raw = ((left + right) / 2.0).astype(np.float32)
     side_raw = (left - right).astype(np.float32)
 

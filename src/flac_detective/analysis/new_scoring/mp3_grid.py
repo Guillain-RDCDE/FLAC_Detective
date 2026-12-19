@@ -45,6 +45,7 @@ from __future__ import annotations
 import numpy as np
 
 from .mdct import HOLE_DEPTH_DB, REF_SIZE
+from .rowfilter import row_median
 
 # ISO/IEC 11172-3 analysis window C[0..256], scaled by 2^21.
 _HALF_WINDOW = (
@@ -364,10 +365,8 @@ def _granule_lines(blk: np.ndarray) -> np.ndarray:
 
 
 def _hole_fraction(lines: np.ndarray) -> float:
-    from scipy.ndimage import median_filter
-
     mag = np.abs(lines)
-    ref = median_filter(mag, size=(1, REF_SIZE), mode="nearest")
+    ref = row_median(mag, REF_SIZE)
     energetic = ref.mean(axis=1) > 1e-7
     if not energetic.any():
         return float("nan")

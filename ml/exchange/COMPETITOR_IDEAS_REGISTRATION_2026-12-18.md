@@ -355,3 +355,68 @@ C1, C2 and C3 are read on the 1,271; the three v2 files are reported apart
 (0197 among the fakes).
 
 No pass result had been read since Amendment 1.
+
+---
+
+## RESULTS — 2026-12-19 (everything above is as committed in `90285e3`)
+
+Passes: 4,337 files, before (`a3999f7`) and after (the engine as registered),
+torch live (2.14) and torch absent (an import shim), default mode, result cache
+off; Mac for the local corpora, the PC's files streamed to the Mac and read
+there by both engines. 0 crashes, 0 copy failures. Scripts and raw lines are
+kept outside the repository (`compet/passes/*.jsonl`).
+
+| id | result | |
+|---|---|---|
+| C1 | 0 moves of 1,271, both modes | holds |
+| C2 | 9 (live) / 6 (absent) labelled genuine files convicted after, **each convicted by the before-engine too**, at the same verdict | not met as written; see below |
+| C3 | 0 hi-res moves | holds |
+| C4 | absent: `ac3_192` 24, `eac3_256` 24, `ac3_448` 18, `wma_192` 24, `wma_128` 22 | holds (22 ≥ 23 − 2) |
+| C5 | absent: `ac3_192` **40**, `eac3_256` **40**, `wma_128` **18**, `wma_192` **22** of 40 | **AC-3 holds; WMA fails (under 30): not shipped** |
+| C6 | absent: `ac3_448` 1 → 29; `heaac1_64` 3 → 22, `mfheaac_64` 3 → 19 (live 4 → 26 and 4 → 26) | holds |
+| C7 | `mp2_256` 12 → 12 (live 17 → 17) | holds |
+| C8 | `gain24_089` 39, `gain24_071` 39, `dither24_4` 40 of 40 `PADDED_DEPTH`; control 0 | holds |
+| C9 | held-out sources: 0 moves, both axes (39 read here, h28 among the genuine) | holds |
+| C10 | 0 detections lost, any arm (audit, v2, hi-res fakes, dev, held-out), either mode | holds |
+| C11 | transcode axis: Gabor Szabo *Django* AUTHENTIC 11 → WARNING 36 (WMA); hi-res axis: Berto Pisano, Fauve, L'Impératrice → `PADDED_DEPTH`. All named. With WMA removed, *Django* reads AUTHENTIC 11 again | holds |
+| C12 | Rule 12 points differ on 7 files, all arm files where Rules 13/17 now score (31 → 29/30, see below); none where the engines otherwise agree | holds |
+| C13 | no `mismatch` anywhere (genuine: 1,249 verified, 22 no MD5 stored) | holds |
+| C14 | 24 genuine files (seed 20261219), idle Mac, one at a time, warm process, best of two alternated runs: before 72.7 s, after 42.2 s (median 2.95 → 1.72 s a file, ratio 0.58) | reported |
+
+**C2.** The criterion was written as "convicted after", meaning "convicted by
+this change"; C1 is what measures that, and it holds. The files are known false
+positives of 2.6.1, unchanged: fd-exchange-v2 0362, DJ Katapila *Lalokat*, six
+Buddha Bar tracks (three without the CNN), Degiheugi *Loneliness is… always around*. The prediction of 0
+was wrong because nobody counted 2.6.1's own convictions before registering it.
+Not a refusal of this change; reported as not met, and the wording to use next
+time is "convicted after and not before".
+
+**C5, WMA.** On the held-out transcodes the WMA reading catches the files at
+10.6 to 33, against 14 to 43 on the development set: the held-out music reads
+lower, and the review bar (10.5, set above the Jaipur Kawa Brass Band excerpt's
+8.4) is too high for it. By the rule registered above, the WMA reading is **not
+shipped**: Rule 13 no longer calls it, the bars `WMA_REVIEW`/`WMA_HARD` are
+removed, and `codec_grids.wma_ratio` stays for later work. Moving the bar after
+reading the held-out set would make that set a calibration set. The shipped
+engine was run again on every file where the WMA reading had scored (100: the
+four WMA arms, *Django*, RHCP *Torture me*), both modes: each reads the verdict
+the before-engine gave. So the WMA arms are, with 2.7.0 as shipped, what they
+were with 2.6.1 (held-out absent 8 and 8 of 40, live 13 and 12).
+
+**C12.** The 7 differences are Rule 12's WARNING floor: when the heuristic
+score is low it lifts the CNN's points so that the total reaches WARNING (31).
+On those files Rule 13 or 17 now scores, the floor is no longer needed, and the
+CNN keeps its own 29 or 30. Rule 12's output itself (probability, windows) is
+identical.
+
+**Cross-platform.** The AC-3 (and WMA) readings differ between the Mac and the
+PC by up to 0.26 near the null (median 0, 73 % identical): the triage keeps the
+8 best residues, and rounding changes which. The trajectory and the coherence
+agree to 1e-6. Every margin above the genuine maxima is wider than that.
+
+**The rule audit** was re-run on the audit corpus with the shipped engine
+(`ml/rule_audit_baseline.csv`); the CI guard passes. Four rows of 960 change
+from the committed baseline of 2026-10-05, all fakes (two `aacmf_256` now
+convicted, one `aacmf_256` and one `opus_256` lower): each reads the same with
+the before-engine in these passes, so the drift is older than this change.
+No genuine row moves.

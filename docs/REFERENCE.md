@@ -107,7 +107,8 @@ On Windows 11 the entry is under *Show more options* (or Shift + right click).
 
 Beyond lossy-as-lossless, FLAC Detective flags files *sold* as high-resolution that
 aren't: 44.1/48 kHz **upsampled** to 96/192 kHz (a hard spectral cliff with digital
-silence above it), and 16-bit audio **padded** into a 24-bit or 32-bit container. This
+silence above it), and 16-bit audio **padded** into a 24-bit or 32-bit container (since
+v2.7.0 also when a gain or a little dither was applied after the padding). This
 is a separate axis from the transcode verdict — reported as `hires_verdict`
 (`GENUINE_HIRES` / `UPSAMPLED` / `PADDED_DEPTH` / …) in the text report, the CSV report,
 the GUI and the Python API. A genuine 96 kHz recording that simply rolls off early reads

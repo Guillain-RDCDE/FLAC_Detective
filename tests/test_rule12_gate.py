@@ -2,7 +2,7 @@
 
 The gate exists because an empirical audit showed the model's precision collapses
 to a coin flip below ~7 kHz of spectral rolloff (see ml/README.md). These tests
-pin the gate logic without needing the real TorchScript model or audio decode —
+pin the gate logic without needing the real CNN or audio decode —
 ``_load_model`` and ``_compute_mel_windows`` are monkeypatched so we test only the gate.
 """
 
@@ -17,7 +17,7 @@ torch = pytest.importorskip("torch")
 
 
 class _FakeModel:
-    """Stand-in TorchScript model: always returns 'transcoded' with high logit."""
+    """Stand-in CNN: always returns 'transcoded' with high logit."""
 
     def __call__(self, x):
         return torch.tensor([[0.0, 5.0]])

@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from ..__version__ import __version__
-from .common import display_path, rank_by_score, verdict_of
+from .common import MD5_MISMATCH_ADVICE, display_path, md5_mismatch, rank_by_score, verdict_of
 from .spectrum_curve import compute_spectrum_curve
 
 logger = logging.getLogger(__name__)
@@ -141,6 +141,12 @@ class HTMLReporter:
                 f'<div class="card {cls}"><span class="n">{n}</span>'
                 f'<span class="l">{html.escape(label)}</span></div>'
             )
+        damaged = sum(1 for r in results if md5_mismatch(r))
+        if damaged:
+            cards.append(
+                f'<div class="card v-error" title="{html.escape(MD5_MISMATCH_ADVICE)}">'
+                f'<span class="n">{damaged}</span><span class="l">MD5 mismatch</span></div>'
+            )
         return '<section class="summary">' + "".join(cards) + "</section>"
 
     def _triage_table(self, results: list[dict[str, Any]], scan_paths: list[Path] | None) -> str:
@@ -180,6 +186,12 @@ class HTMLReporter:
             sr_str = f"{sr} Hz" if isinstance(sr, (int, float)) else html.escape(str(sr))
             bit = r.get("bit_depth", "")
             reason = html.escape(str(r.get("reason", "")).replace("\n", " ").strip())
+            if md5_mismatch(r):
+                # Beside the verdict, never in it: a badge in front of the reason.
+                reason = (
+                    f'<span class="badge v-error" title="{html.escape(MD5_MISMATCH_ADVICE)}">'
+                    "MD5 mismatch</span> " + reason
+                )
             path = html.escape(self._display_path(r, scan_paths))
             rows.append(
                 f'<tr class="{cls}" data-v="{verdict}">'

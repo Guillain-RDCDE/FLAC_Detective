@@ -22,6 +22,7 @@ from ..analysis import FLACAnalyzer
 from ..analysis.diagnostic_tracker import get_tracker
 from ..cli.pool import analyze_batch
 from ..config import analysis_config
+from ..result_cache import ResultCache
 
 logger = logging.getLogger(__name__)
 
@@ -100,10 +101,17 @@ class AnalysisWorker(QThread):
 
         analyzer = FLACAnalyzer(sample_duration=self._sample_duration, deep=self._deep)
         done: set[Path] = set()
+        # Opened here, in the thread that uses it (sqlite connections are
+        # per-thread). Unchanged files come back from it at once, as in the CLI.
+        result_cache = ResultCache.open_default(self._sample_duration, self._deep)
 
         def consume(files: list[Path], workers: int) -> None:
             for path, res in analyze_batch(
-                files, analyzer, workers, should_stop=lambda: self._cancel
+                files,
+                analyzer,
+                workers,
+                should_stop=lambda: self._cancel,
+                result_cache=result_cache,
             ):
                 done.add(path)
                 get_tracker().absorb_result(res)
@@ -130,4 +138,7 @@ class AnalysisWorker(QThread):
             logger.error("Analysis run aborted: %s", exc)
             self.failed.emit(str(exc))
             return
+        finally:
+            if result_cache is not None:
+                result_cache.close()
         self.finished_ok.emit(self._cancel)

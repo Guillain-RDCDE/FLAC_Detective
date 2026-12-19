@@ -26,6 +26,8 @@ _FIELDNAMES = [
     "bit_depth",
     "reason",
     "filepath",
+    # Appended, not inserted, so existing column positions never move.
+    "md5_check",
 ]
 
 
@@ -71,5 +73,6 @@ class CSVReporter:
                         # but collapse newlines so each record stays on one row.
                         "reason": str(r.get("reason", "")).replace("\n", " ").strip(),
                         "filepath": r.get("filepath", ""),
+                        "md5_check": r.get("md5_check", ""),
                     }
                 )

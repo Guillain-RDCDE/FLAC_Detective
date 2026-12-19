@@ -558,6 +558,31 @@ def repair_flac_file(
                 os.remove(wav_path)
 
 
+def _block_retry_delay(
+    error_msg: str, attempt: int, max_attempts: int, current_frame: int, delay: float
+) -> float | None:
+    """How long to wait before retrying a failed block read, or None to give up.
+
+    A temporary decoder error is retried until ``max_attempts``; anything else
+    ends the read at once. Both ways of giving up are logged here.
+    """
+    if not is_temporary_decoder_error(error_msg):
+        logger.error(
+            f"Non-temporary error reading from frame {current_frame}, not retrying: {error_msg}"
+        )
+        return None
+    if attempt < max_attempts:
+        logger.debug(
+            f"Temporary error on attempt {attempt} reading from frame {current_frame}: {error_msg}"
+        )
+        logger.debug(f"Retrying in {delay:.1f}s...")
+        return delay
+    logger.error(
+        f"❌ Failed to read from frame {current_frame} after {max_attempts} attempts: {error_msg}"
+    )
+    return None
+
+
 def sf_blocks(
     file_path: str,
     blocksize: int = 16384,
@@ -592,48 +617,52 @@ def sf_blocks(
         logger.error(f"Could not open or read info from {file_path}: {e}")
         return
 
-    while current_frame < total_frames:
-        delay: float = initial_delay
-        read_successful: bool = False
-        for attempt in range(1, max_attempts + 1):
-            try:
-                with sf.SoundFile(file_path, "r") as f:
-                    f.seek(current_frame)
-                    chunk = f.read(blocksize, dtype=dtype)
-
+    # ONE open handle, read straight through. The file used to be reopened and
+    # seeked for every block: some 3 200 opens and FLAC seeks on a 20-minute
+    # track, each seek decoding from the nearest frame boundary again. The
+    # blocks are the same (same size, same dtype, same order), so the samples
+    # are too. A failed read still closes the handle and retries from the last
+    # good frame through a fresh open, exactly as before.
+    handle: sf.SoundFile | None = None
+    try:
+        while current_frame < total_frames:
+            delay: float = initial_delay
+            read_successful: bool = False
+            chunk: NDArray[np.float32] | None = None
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    if handle is None:
+                        handle = sf.SoundFile(file_path, "r")
+                        handle.seek(current_frame)
+                    chunk = handle.read(blocksize, dtype=dtype)
                     if len(chunk) == 0:
                         current_frame = total_frames
-                        read_successful = True
-                        break
-
-                    yield chunk
-                    current_frame = f.tell()
+                        chunk = None
+                    else:
+                        current_frame = handle.tell()
                     read_successful = True
                     break
 
-            except Exception as e:
-                error_msg = str(e)
-                if is_temporary_decoder_error(error_msg):
-                    if attempt < max_attempts:
-                        logger.debug(
-                            f"Temporary error on attempt {attempt} reading from frame {current_frame}: {error_msg}"
-                        )
-                        logger.debug(f"Retrying in {delay:.1f}s...")
-                        time.sleep(delay)
-                        delay *= backoff_multiplier
-                    else:
-                        logger.error(
-                            f"❌ Failed to read from frame {current_frame} after {max_attempts} attempts: {error_msg}"
-                        )
-                else:
-                    logger.error(
-                        f"Non-temporary error reading from frame {current_frame}, not retrying: {error_msg}"
+                except Exception as e:
+                    if handle is not None:
+                        with contextlib.suppress(Exception):
+                            handle.close()
+                        handle = None
+                    retry_in = _block_retry_delay(
+                        str(e), attempt, max_attempts, current_frame, delay
                     )
-                    current_frame = total_frames
-                    break
+                    if retry_in is None:
+                        break
+                    time.sleep(retry_in)
+                    delay = retry_in * backoff_multiplier
 
-        if not read_successful:
-            break
+            if not read_successful:
+                break
+            if chunk is not None:
+                yield chunk
+    finally:
+        if handle is not None:
+            handle.close()
 
 
 def sf_blocks_partial(

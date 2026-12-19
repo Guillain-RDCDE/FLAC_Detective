@@ -16,6 +16,21 @@ def verdict_of(result: dict) -> str:
     return result.get("verdict") or determine_verdict(result.get("score", 0))[0]
 
 
+def md5_mismatch(result: dict) -> bool:
+    """True when the file's own STREAMINFO MD5 does not match its decoded audio.
+
+    Integrity, not authenticity (``analysis/integrity.py``): reported beside the
+    verdict by every surface, never folded into it.
+    """
+    return result.get("md5_check") == "mismatch"
+
+
+MD5_MISMATCH_ADVICE = (
+    "The audio decoded from this file is not the audio it was encoded from "
+    "(its own MD5 checksum disagrees): the copy is damaged. Get it again."
+)
+
+
 def rank_by_score(results: Iterable[dict]) -> list[dict]:
     """Most suspicious first: sorted by score, descending, a missing score as 0.
 

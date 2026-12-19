@@ -255,9 +255,12 @@ Each `analyze_file()` call returns a dictionary:
     # UPSAMPLED_AND_PADDED | NOT_HIRES | UNKNOWN
     "hires_reason": str,  # The reading behind it, "" when none
     "is_fake_high_res": bool,  # Container declares more bits than the samples use
+    # (zero low bits, or since 2.7.0 a 16-bit lattice under a gain or a few LSB of dither)
     "estimated_bit_depth": int,  # Bits the samples actually use (16, 24 or 32)
     "is_upsampled": bool,  # Spectral cliff at a lower rate's Nyquist, silence above
     "suspected_original_rate": int,
+    # Integrity (since 2.7.0, never part of the verdict)
+    "md5_check": str,  # verified | mismatch | not_set | not_checked
     # Rule details (verbose mode)
     "rule_scores": dict,  # Individual rule contributions
 }
@@ -295,6 +298,10 @@ if result["hires_verdict"] in ("UPSAMPLED", "PADDED_DEPTH", "UPSAMPLED_AND_PADDE
     print(f"Fake hi-res: {result['hires_reason']}")
 if result["is_upsampled"]:
     print(f"Upsampled from about {result['suspected_original_rate']} Hz")
+
+# Integrity: the file's own MD5 against its decoded audio
+if result["md5_check"] == "mismatch":
+    print("Damaged copy: get the file again")
 
 # Access metadata
 print(f"Sample rate: {result['sample_rate']} Hz")

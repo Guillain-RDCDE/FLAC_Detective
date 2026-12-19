@@ -772,6 +772,14 @@ quantises the side channel aggressively, so its fingerprints survive even on ban
 material where the high-frequency cliff is faint. This stereo move is what lifted real-world
 specificity from 80 % (mono, v0.12) to 95 % (v0.14).
 
+Since 2.7.0 the network is defined in plain PyTorch
+(`analysis/new_scoring/rules/cnn_model.py`) and the package ships its tensors as a
+dictionary (`models/cnn_v4_stereo.weights.pt`, loaded with `weights_only=True`,
+strict). Up to 2.6 it shipped a TorchScript archive, and torch 2.16 removed
+`torch.jit.load`: with a recent torch, Rule 12 silently did nothing. The weights are
+the same tensors (`ml/export_weights.py`); on fixed inputs the logits match the
+archive's to 3e-4 (`tests/test_cnn_model.py`).
+
 **Reliability gate (key design choice)**: a false-positive audit on 11 234 certified-authentic
 FLACs showed the CNN is unreliable on sources that roll off below **~7 kHz** (genuinely
 band-limited masters look like transcodes to it). Below that 95 % spectral-rolloff threshold
@@ -850,6 +858,23 @@ Bars, from 1,151 labelled genuine files alone: Vorbis block-switch review 1.7, h
 TDAC fold plus a DCT-IV, which is exactly the transform and about six times cheaper.
 `ml/exchange/ISSUE12_CODEC_GRIDS_REGISTRATION_2026-10-04.md`.
 
+### Rule 13: Dolby Digital (v2.7.0)
+
+A fourth reading, taken after the other three under the same rule (strongest tier,
+family `mdct`): **AC-3 / E-AC-3**, 256 samples per block through a 512-point MDCT
+with a Kaiser-Bessel-derived window (α = 5), read on the left and right channels,
+at 48 kHz and below only (the codec writes nothing above, and a 192 kHz upsample
+read 1.9 at that period). Bars from the 1,229 labelled genuine files at those
+rates: review 1.9, hard 2.7 (median 1.177, p99.9 1.433, max 1.449). Held-out set
+(40 sources outside every calibration, seed 20261218), without the CNN: AC-3
+192 kbps and E-AC-3 256 kbps 40 of 40, AC-3 448 kbps 29 of 40. The same reading at
+WMA's period (2048 samples, 4096-point MDCT, sine window) was measured and is not
+used: one labelled genuine recording carries a 2048-sample grid of its own (8.4,
+still read through its MP3 and AAC transcodes, so in the source), and with bars
+above it the held-out WMA transcodes were caught 18 and 22 times of 40, under the
+registered minimum of 30. `codec_grids.wma_ratio` stays for later work.
+`ml/exchange/COMPETITOR_IDEAS_REGISTRATION_2026-12-18.md`.
+
 ### Rule 17: band replication (v2.1.0)
 
 Scores 25 / 55, family `sbr`. HE-AAC (and mp3PRO) code the lower spectrum and rebuild
@@ -886,6 +911,16 @@ on 0 of 40. Above 48 kHz the reading is now taken on the audio brought down to
 26 of 26 AUTHENTIC, the resampled HE-AAC v2 38 of 40 signalled, as at its own
 rate. `ml/exchange/HIRES_RULES_REGISTRATION_2026-10-13.md`.
 `analysis/new_scoring/sbr.py`.
+
+**The trajectory (v2.7.0), for HE-AAC v1.** Without parametric stereo a 64 kbps
+copy leaves the top subbands nearly empty and the coherence above reads it inside
+the genuine tail. A second reading follows the levels instead of the phases: the
+dB level of each subband, frame by frame, is correlated with the level of the
+subband a fixed shift below, and a copy gives one sharp peak at its shift, well
+above the shifts around it. Bars from 1,173 labelled genuine files: review 0.12,
+hard 0.17 (median 0.003, p99.9 0.036, max 0.093). Held-out HE-AAC v1 64 kbps
+(ffmpeg, Windows MediaFoundation): 22 and 19 of 40 caught without the CNN, 3 of
+each before; 26 and 26 with it. Many still reach only the review tier.
 
 ### Rule 18: the side-channel step (v2.1.0)
 
@@ -942,6 +977,14 @@ A **separate axis** from the transcode verdict, reported as `hires_verdict`
   genuine 24-bit track that opened with digital silence or a fade-in was
   labelled `PADDED_DEPTH` on that chunk
   (`ml/exchange/HIRES_AXIS_REGISTRATION_2026-10-07.md`).
+- **Gain and dither (v2.7.0)** — a 16-bit master scaled by a gain before being
+  written as 24 bits has no zero low bits, but its samples sit on a lattice whose
+  step (256 × the gain) is not a power of two; one with a few bits of dither added
+  sits within 12 LSB of the 16-bit grid on 97 % of its samples or more (genuine
+  24-bit reads at most 0.098). Either reads `PADDED_DEPTH`. Held-out: gain ×0.89
+  and ×0.71 39 of 40 each, 4-bit dither 40 of 40, no genuine 24-bit file moved.
+  **Limit**: one LSB of TPDF dither over the gain fills the lattice in, and that
+  file still reads as genuine 24-bit.
 - **32-bit integer FLAC** (FLAC 1.4+) is wider than libsndfile reads. It is
   decoded through the ffmpeg façade, which writes 24-bit PCM, and analysed
   from that copy; the header's 32 bits are what the hi-res axis judges. A true
@@ -1160,28 +1203,41 @@ Cumulative Energy
     90% energy point
 ```
 
+## The MD5 check: is this copy intact? (v2.7.0)
+
+A FLAC encoder stores, in the STREAMINFO block, the MD5 of the audio it encoded.
+When the analysis has decoded the whole file anyway (`integrity.py`), the decoded
+samples are hashed the way the format specifies (each sample as little-endian
+signed integers of the file's byte width, channels interleaved) and compared:
+`verified`, `mismatch`, `not_set` (the encoder wrote zeros) or `not_checked` (a
+partial read, a file decoded from another source, a non-FLAC file). A mismatch
+means the decoded audio is not the audio that was encoded: the copy is damaged.
+It is reported beside the verdict (`md5_check` in the result, the CSV and the
+reports) and never moves it: a checksum says nothing about where the audio came
+from, so it can neither convict nor acquit.
+
 ## Performance Optimizations
 
-### 1. Intelligent Caching
+### 1. Caching
 
-```python
-# Audio cache system
-class AudioCache:
-    def __init__(self, max_size=100):
-        self.cache = {}  # filepath → audio_data
-        self.max_size = max_size
+**Between scans (v2.7.0).** `result_cache.py` keeps each verdict in one SQLite file
+in the user cache directory, keyed by the file's absolute path, size and
+modification time (to the nanosecond), the options that change what is read
+(sample duration, `--deep`) and a fingerprint of the engine: the package version,
+every source file and model of the package, and the versions of numpy, scipy,
+soundfile, libsndfile, torch, librosa and mutagen. A row from another fingerprint
+is deleted on opening. Errors, partial reads and results met with a retry or a
+repair are never stored, and nothing is stored with `--repair-in-place`. Only the
+parent process writes. `--no-cache` or `FLAC_DETECTIVE_NO_CACHE=1` turns it off.
 
-    def get_or_load(self, filepath, duration):
-        if filepath in self.cache:
-            return self.cache[filepath]  # Cache hit
-
-        # Load and cache
-        audio = load_audio(filepath, duration)
-        self.cache[filepath] = audio
-        return audio
-```
-
-**Impact**: 80% faster on repeated analyses
+**Within one file.** `AudioCache` decodes each window once and every rule reads
+the same arrays; when a rule needs the whole file and the windows already cover
+it, the decode is not repeated. The Hann windows used by the spectral readings
+are built once per length (a bounded cache), the running median of the MDCT
+readings is computed row by row instead of through a 2-D filter
+(`rowfilter.py`, bit-identical, `tests/test_speed_paths.py`), and each worker
+process runs its numeric libraries on one thread, so four workers do not fight
+over four cores sixteen ways.
 
 ### 2. Sample Duration
 
@@ -1222,12 +1278,15 @@ with ProcessPoolExecutor(max_workers=4) as executor:
 ✅ Detect MP3-to-lossless transcodes (CBR and VBR)
 ✅ Detect high-bitrate **AAC (ffmpeg-family) and Vorbis** transcodes on full-range audio in
    a default scan (Rule 13, since v1.20.0), and **Opus, Vorbis at any quality and HE-AAC
-   v2** since v2.1.0 (Rules 13 and 17); **Apple AAC and high-bitrate MP3** with `--deep`
+   v2** since v2.1.0 (Rules 13 and 17), **AC-3 / E-AC-3** and about half of **HE-AAC v1**
+   at 64 kbps since v2.7.0; **Apple AAC and high-bitrate MP3** with `--deep`
    (the CNN, surfaced as WARNING; see "On confidence" above)
 ✅ Analyze FLAC, WAV (v0.15), ALAC and APE (v0.16, via ffmpeg) sources
 ✅ Identify fake high-resolution files: CD audio upsampled to 96 or 192 kHz
    (27 of 28 by either resampler, v2.2.0) and 16-bit audio padded into a 24-bit
-   or 32-bit container (56 of 56), with the true depth read over the whole file
+   or 32-bit container (56 of 56), with the true depth read over the whole file, and
+   (v2.7.0) a 16-bit master scaled by a gain or dithered into 24 bits
+✅ Tell a damaged copy from an intact one (the MD5 check, v2.7.0), beside the verdict
 ✅ Protect vinyl and cassette sources
 ✅ Detect compression artifacts
 ✅ Handle corrupted files (with repair)
@@ -1236,8 +1295,9 @@ with ProcessPoolExecutor(max_workers=4) as executor:
 
 ❌ **Detect lossy transcodes of band-limited material** (baroque, 1920s, solo acoustic) —
    a fundamental signal limit, not fixed by `--deep`; and **WMA → FLAC** is unsupported
-❌ **Read HE-AAC v1 at low bitrates** (64 kbps: 8 of 40 caught on the 2.1.0 held-out
-   set) — empty top subbands dilute Rule 17's reading there
+   (measured in v2.7.0 and not used), as are MP2 and Musepack
+❌ **Read every HE-AAC v1 at low bitrates** (64 kbps: 22 of 40 caught without the CNN
+   on the 2.7.0 held-out set, 26 with it)
 ❌ **Read every upsample.** One finished with 16-bit noise-shaped dither is read
    about half the time (14 of 28 in v2.2.0: the shaped noise fills the band above
    22 kHz); one whose source was itself band-limited under ~20.7 kHz is not read at

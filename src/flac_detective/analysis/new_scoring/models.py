@@ -80,6 +80,9 @@ class ScoringContext:
     vorbis_switch_ratio: float = float("nan")
     celt_ratio: float = float("nan")
     sbr_coherence: float = float("nan")
+    # The 2.7.0 readings: Rule 13's AC-3 grid, Rule 17's trajectory.
+    ac3_ratio: float = float("nan")
+    sbr_trajectory: float = float("nan")
     side_step_db: float = float("nan")
     witness_families: set[str] = field(default_factory=set)
     current_score: int = 0

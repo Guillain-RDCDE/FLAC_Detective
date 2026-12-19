@@ -181,6 +181,7 @@ def classify_hires(
     is_fake_high_res: bool,
     estimated_depth: int,
     floor_above_db: float = float("nan"),
+    depth_evidence: str = "padding",
 ) -> tuple[str, list[str]]:
     """Combine upsampling + bit-depth signals into a single hi-res verdict.
 
@@ -192,6 +193,9 @@ def classify_hires(
         is_fake_high_res: From the bit-depth detector (24-bit holding 16-bit data).
         estimated_depth: The detector's estimated true depth.
         floor_above_db: Silent-floor margin (for the human-readable reason).
+        depth_evidence: How the bit-depth detector knew (``padding``: the low
+            bits are zero; ``gain`` or ``dither``, 2.7.0: 16-bit audio whose low
+            byte was filled by a gain lattice or by low-level dither).
 
     Returns:
         ``(verdict_label, reasons)``. ``NOT_HIRES`` when neither high rate nor high
@@ -229,9 +233,18 @@ def classify_hires(
             f"{edge} — sold as {sample_rate} Hz hi-res"
         )
     if padded:
+        how = {
+            "gain": (
+                "the sample values sit on the lattice a gain applied to 16-bit audio "
+                "leaves, the low bits filled by the scaling, not by the recording"
+            ),
+            "dither": (
+                "nearly every sample is within a few steps of the 16-bit grid: "
+                "16-bit audio with low-level dither added"
+            ),
+        }.get(depth_evidence, f"the low {bit_depth - estimated_depth} bits are silent")
         reasons.append(
-            f"Padded depth: {bit_depth}-bit container holds only {estimated_depth}-bit data "
-            f"(the low {bit_depth - estimated_depth} bits are silent)"
+            f"Padded depth: {bit_depth}-bit container holds only {estimated_depth}-bit data ({how})"
         )
 
     if upsampled and padded:

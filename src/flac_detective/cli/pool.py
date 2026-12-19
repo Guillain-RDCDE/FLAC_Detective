@@ -3,6 +3,7 @@
 import json
 import logging
 import multiprocessing
+import os
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -14,8 +15,9 @@ from typing import Any
 
 from ..analysis import FLACAnalyzer
 from ..analysis.diagnostic_tracker import get_tracker
-from ..analysis.progress import ProgressCallback, ProgressEvent, install_queue_sink
+from ..analysis.progress import ProgressCallback, ProgressEvent, emit, install_queue_sink
 from ..config import analysis_config
+from ..result_cache import ResultCache
 from ..tracker import ProgressTracker
 from . import console as _console
 from .console import log_formatted_result
@@ -120,14 +122,61 @@ def worker_event_channel(
         manager.shutdown()
 
 
+# The thread pools of the numeric libraries, one variable per library. Each
+# worker process is single-threaded on purpose: the pool already puts one
+# worker on each core, and a library that starts one thread per core inside
+# EVERY worker multiplies the threads by the number of workers. Eight workers
+# on an eight-core machine were running up to 64 BLAS/OpenMP/torch threads
+# fighting for eight cores — the oversubscription that made a 24-worker run
+# slower than an 8-worker one. torch reads OMP_NUM_THREADS for its intra-op
+# pool, so the same variable pins the CNN.
+_THREAD_POOL_VARIABLES = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
+
+
+@contextmanager
+def single_threaded_workers() -> Iterator[None]:
+    """Make the worker processes started inside this block single-threaded.
+
+    Workers inherit the environment of the parent at the moment they start, and
+    the libraries read these variables when they are first imported, which in a
+    spawned worker is after this point. Spawned on every platform for that
+    reason: Windows and macOS spawn anyway, and a forked Linux worker would
+    inherit the thread pools the parent's numpy had already sized. A value the user has set already is
+    left alone — that is a decision, not a default — and the parent's own
+    environment is restored on the way out.
+    """
+    saved = {name: os.environ.get(name) for name in _THREAD_POOL_VARIABLES}
+    for name, value in saved.items():
+        if value is None:
+            os.environ[name] = "1"
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+
+
 def analyze_batch(
     files: list[Path],
     analyzer: Any,
     workers: int,
     on_event: ProgressCallback | None = None,
     should_stop: Callable[[], bool] | None = None,
+    result_cache: ResultCache | None = None,
 ) -> Iterator[tuple[Path, dict]]:
     """Yield ``(path, result)`` for each file, in a pool or in this process.
+
+    With a ``result_cache``, a file it already knows (unchanged, same engine,
+    same options) is answered from it first, without being analysed, and every
+    file that is analysed is offered to it afterwards. Such a file still gets
+    its ``done`` progress event, the one every consumer waits for.
 
     ``workers <= 1`` runs here: no pool to break, and the heavy stack is imported
     once instead of once per worker. That is the fallback path, and it is also
@@ -143,10 +192,37 @@ def analyze_batch(
         should_stop: Polled before each file (in process) or after each result
             (pooled). When it answers True the batch ends: queued files are
             cancelled and in-flight ones are left to finish. The GUI's cancel.
+        result_cache: Verdicts of unchanged files, or None to analyse everything.
 
     Yields:
         ``(path, result)`` pairs, in completion order when pooled.
     """
+    if result_cache is None:
+        yield from _analyze_uncached(files, analyzer, workers, on_event, should_stop)
+        return
+    pending = []
+    for path in files:
+        if should_stop is not None and should_stop():
+            return
+        cached = result_cache.get(path)
+        if cached is None:
+            pending.append(path)
+            continue
+        emit("done", path, on_event)
+        yield path, cached
+    for path, result in _analyze_uncached(pending, analyzer, workers, on_event, should_stop):
+        result_cache.put(path, result)
+        yield path, result
+
+
+def _analyze_uncached(
+    files: list[Path],
+    analyzer: Any,
+    workers: int,
+    on_event: ProgressCallback | None,
+    should_stop: Callable[[], bool] | None,
+) -> Iterator[tuple[Path, dict]]:
+    """``analyze_batch`` without a cache: every file is analysed."""
     if workers <= 1:
         for path in files:
             if should_stop is not None and should_stop():
@@ -159,9 +235,13 @@ def analyze_batch(
                 yield path, analyzer.analyze_file(path, on_progress=on_event)
         return
     with (
+        single_threaded_workers(),
         worker_event_channel(on_event) as (initializer, initargs),
         ProcessPoolExecutor(
-            max_workers=workers, initializer=initializer, initargs=initargs
+            max_workers=workers,
+            initializer=initializer,
+            initargs=initargs,
+            mp_context=multiprocessing.get_context("spawn"),
         ) as executor,
     ):
         futures = {executor.submit(analyzer.analyze_file, f): f for f in files}
@@ -178,6 +258,7 @@ def process_flac_files(
     analyzer: FLACAnalyzer,
     advanced: bool = False,
     on_event: ProgressCallback | None = None,
+    result_cache: ResultCache | None = None,
 ):
     """Process FLAC files with multi-processing and rich progress.
 
@@ -189,6 +270,7 @@ def process_flac_files(
         analyzer: FLAC analyzer instance.
         advanced: Pass-through to the per-file console line (show score or not).
         on_event: Per-stage progress consumer (``--progress-events``), or None.
+        result_cache: Verdicts of unchanged files (see ``result_cache``), or None.
     """
     total_files = len(files_to_process)
 
@@ -222,7 +304,14 @@ def process_flac_files(
     def consume(files: list[Path], workers: int, progress: Any = None, task_id: Any = None) -> None:
         """Analyse ``files`` and record every result as it lands."""
         nonlocal processed_count
-        for path, result in analyze_batch(files, analyzer, workers, on_event):
+        # The call keeps its old shape without a cache, so anything that stands
+        # in for analyze_batch (the resilience tests do) is unaffected by it.
+        batch = (
+            analyze_batch(files, analyzer, workers, on_event)
+            if result_cache is None
+            else analyze_batch(files, analyzer, workers, on_event, result_cache=result_cache)
+        )
+        for path, result in batch:
             done.add(path)
             # A worker's reading issues ride in the result; the parent's
             # tracker is the one the diagnostic report is written from.
@@ -280,6 +369,7 @@ def run_analysis_loop(
     advanced: bool = False,
     on_event: ProgressCallback | None = None,
     repair_in_place: bool = False,
+    use_cache: bool = True,
 ) -> list[dict]:
     """Run the main analysis loop on the provided files.
 
@@ -295,6 +385,9 @@ def run_analysis_loop(
         on_event: Per-stage progress consumer (``--progress-events``), or None.
         repair_in_place: Replace undecodable files with their lossless repair
             (``--repair-in-place``); off by default.
+        use_cache: Answer unchanged files from the result cache and store the
+            new verdicts in it (off with ``--no-cache``). Never with
+            ``repair_in_place``, which may rewrite the files it reads.
 
     Returns:
         List of result dictionaries.
@@ -322,8 +415,26 @@ def run_analysis_loop(
         logger.info(f"Multi-processing: {analysis_config.MAX_WORKERS} workers")
         print()
 
-        # Multi-process analysis
-        process_flac_files(files_to_process, tracker, analyzer, advanced, on_event)
+        result_cache = (
+            ResultCache.open_default(effective_duration, deep)
+            if use_cache and not repair_in_place
+            else None
+        )
+        try:
+            process_flac_files(
+                files_to_process, tracker, analyzer, advanced, on_event, result_cache
+            )
+        finally:
+            if result_cache is not None:
+                if result_cache.hits:
+                    logger.info(
+                        "Result cache: %d of %d files unchanged since a previous scan "
+                        "were answered without being analysed again (--no-cache to "
+                        "analyse everything)",
+                        result_cache.hits,
+                        len(files_to_process),
+                    )
+                result_cache.close()
 
         # Final save
         tracker.save()

@@ -133,7 +133,10 @@ class Rule7SilenceAnalysis(ScoringRule):
         """Apply Rule 7 to ``context``."""
         # The rule function checks its own 19-21.5 kHz activation range.
         score, reasons, ratio = apply_rule_7_silence_analysis(
-            str(context.filepath), context.cutoff_freq, context.audio_meta.sample_rate
+            str(context.filepath),
+            context.cutoff_freq,
+            context.audio_meta.sample_rate,
+            cache=context.cache,
         )
         context.add_score(score, reasons)
         context.silence_ratio = ratio
@@ -235,6 +238,7 @@ class Rule13MDCTAlignment(ScoringRule):
         context.mdct_peak_ratio = details.get("mdct_peak_ratio", float("nan"))
         context.vorbis_switch_ratio = details.get("vorbis_switch_ratio", float("nan"))
         context.celt_ratio = details.get("celt_ratio", float("nan"))
+        context.ac3_ratio = details.get("ac3_ratio", float("nan"))
 
 
 class Rule14TemporalSeam(ScoringRule):
@@ -324,6 +328,7 @@ class Rule17SBRReplication(ScoringRule):
         )
         context.add_score(score, reasons)
         context.sbr_coherence = details.get("sbr_coherence", float("nan"))
+        context.sbr_trajectory = details.get("sbr_trajectory", float("nan"))
 
 
 class Rule18SideStep(ScoringRule):

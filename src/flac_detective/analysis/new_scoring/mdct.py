@@ -52,7 +52,8 @@ import logging
 from collections.abc import Sequence
 
 import numpy as np
-from scipy.ndimage import median_filter
+
+from .rowfilter import row_median
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +183,7 @@ def alignment_curve(
             break
         blocks = x[starts[:, None] + tap[None, :]] * window[None, :]
         spec = np.abs(blocks @ basis)
-        ref = median_filter(spec, size=(1, ref_size), mode="nearest")
+        ref = row_median(spec, ref_size)
         # Near-silent frames carry no information and would read as all-holes.
         energetic = ref.mean(axis=1) > 1e-7
         hole_count += np.where(energetic, (spec < ref * thr).mean(axis=1), 0.0)

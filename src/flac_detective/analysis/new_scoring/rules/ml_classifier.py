@@ -1,6 +1,7 @@
 """Rule 12: CNN-based transcode detection.
 
-Loads a TorchScript classifier (`cnn_v1.ts.pt`) bundled with the package.
+Loads the CNN bundled with the package (``models/cnn_v4_stereo.weights.pt``,
+the network described in ``cnn_model``).
 For each input, it computes a mel-spectrogram of a 10-second segment near the
 middle of the file, runs it through the CNN, and adds a score proportional
 to the model's confidence that the file is transcoded.
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 # Module-level model cache: only load the model once per process.
 _MODEL = None
 _MODEL_LOAD_ATTEMPTED = False
-_MODEL_PATH = Path(__file__).resolve().parents[3] / "models" / "cnn_v4_stereo.ts.pt"
+_MODEL_PATH = Path(__file__).resolve().parents[3] / "models" / "cnn_v4_stereo.weights.pt"
 
 # Mel-spec config — MUST match ml/extract_features.py used at training time.
 _SAMPLE_RATE = 44100  # MUST match ml/extract_features.py SAMPLE_RATE
@@ -80,14 +81,20 @@ _WARNING_FLOOR_P = 0.90
 
 
 def _load_model():
-    """Load the TorchScript model once, cache it. Returns None if unavailable."""
+    """Load the model once, cache it. Returns None if unavailable.
+
+    A plain weight dictionary and a network written in PyTorch (``cnn_model``),
+    no longer a TorchScript archive: torch 2.16 removed ``torch.jit.load``, and
+    the model then failed to load on every current install, at WARNING level,
+    with Rule 12 contributing nothing. The weights are the archive's, unchanged.
+    """
     global _MODEL, _MODEL_LOAD_ATTEMPTED
     if _MODEL_LOAD_ATTEMPTED:
         return _MODEL
     _MODEL_LOAD_ATTEMPTED = True
 
     try:
-        import torch
+        import torch  # noqa: F401 - only asked whether it is installed
     except ImportError:
         logger.debug("Rule 12: torch not installed; skipping (install with [ml] extra)")
         return None
@@ -97,8 +104,9 @@ def _load_model():
         return None
 
     try:
-        _MODEL = torch.jit.load(str(_MODEL_PATH), map_location="cpu")
-        _MODEL.eval()
+        from .cnn_model import load_transcode_cnn
+
+        _MODEL = load_transcode_cnn(str(_MODEL_PATH))
         logger.info(f"Rule 12: loaded CNN model from {_MODEL_PATH}")
     except Exception as e:
         logger.warning(f"Rule 12: failed to load model: {e}")

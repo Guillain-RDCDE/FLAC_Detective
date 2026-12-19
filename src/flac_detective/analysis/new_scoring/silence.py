@@ -56,7 +56,9 @@ def detect_silences(
     # Find segments
     # Pad with False to detect edges
     is_silence_padded = np.concatenate(([False], is_silence, [False]))
-    diff = np.diff(is_silence_padded.astype(int))
+    # int8, not int: the differences are -1, 0 and 1 either way, and an int64
+    # copy of a long track was the largest array this rule ever built.
+    diff = np.diff(is_silence_padded.astype(np.int8))
 
     starts = np.where(diff == 1)[0]
     ends = np.where(diff == -1)[0]
@@ -91,8 +93,11 @@ def calculate_spectral_energy(
     # Use a window to reduce spectral leakage
     # PHASE 2 OPTIMIZATION: Use cached window
     window = get_hanning_window(len(audio_segment))
-    # PHASE 3 OPTIMIZATION: Use parallel FFT
-    with set_workers(-1):
+    # One worker, as in the spectrum pass. This was ``set_workers(-1)`` — "every
+    # core" — inside processes that the pool already runs one per core, and it
+    # bought nothing: scipy.fft parallelises over the batch axes of a call, and
+    # this is a single 1-D transform, so the result is the same either way.
+    with set_workers(1):
         fft_result = rfft(audio_segment * window)
     fft_freqs = rfftfreq(len(audio_segment), 1 / sample_rate)
 

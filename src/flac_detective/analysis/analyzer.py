@@ -23,6 +23,7 @@ from .audio_formats import (
 )
 from .diagnostic_tracker import RESULT_ISSUES_KEY, get_tracker
 from .hires import classify_hires
+from .integrity import NOT_CHECKED, streaminfo_md5_check
 from .metadata import check_duration_consistency, read_metadata
 from .new_scoring import estimate_mp3_bitrate, new_calculate_score
 from .new_scoring.evidence import collapse_dependent_families, evidence_families
@@ -223,6 +224,7 @@ def _hires_axis(metadata: dict, quality_analysis: dict) -> tuple[str, list[str]]
         is_fake_high_res=bd.get("is_fake_high_res", False),
         estimated_depth=bd.get("estimated_depth") or depth_int or 0,
         floor_above_db=up.get("floor_above_db", float("nan")),
+        depth_evidence=bd.get("depth_evidence", "padding"),
     )
 
 
@@ -259,6 +261,7 @@ def _error_result(filepath: Path, error: Exception) -> dict:
         "suspected_original_rate": 0,
         "hires_verdict": "UNKNOWN",
         "hires_reason": "",
+        "md5_check": NOT_CHECKED,
         RESULT_ISSUES_KEY: get_tracker().export_issues(str(filepath)),
     }
 
@@ -417,6 +420,14 @@ class FLACAnalyzer:
                 verdict, confidence, reason, metadata, cutoff_freq, cache, filepath
             )
             hires_verdict, hires_reasons = _hires_axis(metadata, quality_analysis)
+            # Integrity, not authenticity: read beside the verdict, never in it.
+            # Hashes the decode the rules already made; the header is the
+            # ORIGINAL file's (a decoded temp WAV has no STREAMINFO).
+            md5_check = (
+                NOT_CHECKED
+                if is_partial_analysis or decoded_from_source
+                else streaminfo_md5_check(filepath, cache)
+            )
 
             return {
                 "filepath": str(filepath),
@@ -457,6 +468,9 @@ class FLACAnalyzer:
                 # Fake hi-res axis (#1) — independent of the transcode verdict.
                 "hires_verdict": hires_verdict,
                 "hires_reason": " | ".join(hires_reasons) if hires_reasons else "",
+                # The STREAMINFO MD5 against the decoded audio (analysis/integrity.py):
+                # verified / mismatch / not_set / not_checked. Outside the verdict.
+                "md5_check": md5_check,
                 # Per-rule score attribution — what each rule actually contributed
                 # to this file's score. Feeds ml/rule_audit.py (per-rule AUC).
                 "score_breakdown": score_breakdown,

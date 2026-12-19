@@ -28,6 +28,13 @@ the hard bar, each with its own certified bars (see ``..codec_grids``):
   the alignment. It was the de-emphasis filter, not the resampling: undone, the
   issue's Opus 64 kbps file reads 3.9 against its original's 1.1.
 
+Since 2.7.0 one fixed grid more, read per channel, with its own bars:
+**AC-3 / E-AC-3** (Dolby Digital), 256 samples per block through a 512-point
+MDCT with a Kaiser-Bessel-derived window, at 48 kHz and below only (the codec
+writes nothing above). A WMA reading was built and measured with it and is not
+used: on the held-out set it caught too few (``codec_grids.wma_ratio``, and the
+2.7.0 registration's results).
+
 The rule still scores once: the strongest tier any reading reaches.
 """
 
@@ -37,7 +44,7 @@ import logging
 
 import numpy as np
 
-from ..codec_grids import celt_ratio, vorbis_switch_ratio
+from ..codec_grids import ac3_ratio, celt_ratio, vorbis_switch_ratio
 from ..mdct import best_alignment_stat
 from ..stationarity import is_stationary
 
@@ -116,6 +123,23 @@ VORBIS_SWITCH_HARD = 2.4
 CELT_REVIEW = 2.2
 CELT_HARD = 3.2
 
+# The 2.7.0 AC-3 reading, calibrated the same way on the genuine population
+# alone, the 1,229 labelled genuine files at 48 kHz or below, where it is read
+# (certified 875, attested 122, wild 131, v2 55, bench CDs 34, full-length 12):
+# median 1.177, p99.9 1.433, max 1.449. Placed like the others: review 33 % clear
+# of the p99.9, hard 88 %. The same file read on two platforms can differ by up
+# to 0.26 near the null (the triage keeps the 8 best residues, and rounding can
+# change which): the margin covers it.
+#
+# The WMA reading measured beside it is NOT used. One labelled genuine excerpt
+# (Jaipur Kawa Brass Band, *Piya tu ab aaja*) carries a 2048-sample grid of its
+# own (8.4, in the source: its transcodes still read it at the same residue), so
+# its bars had to sit above 8.4; there, the held-out WMA transcodes were caught
+# 18 and 22 times of 40 without the CNN, against a registered minimum of 30.
+# Tails, maxima, results: ml/exchange/COMPETITOR_IDEAS_REGISTRATION_2026-12-18.md.
+AC3_REVIEW = 1.9
+AC3_HARD = 2.7
+
 
 def _points(ratio: float, review: float, hard: float) -> int:
     """SCORE_HARD, SCORE_REVIEW or 0 for one reading against its own bars."""
@@ -153,6 +177,7 @@ def apply_rule_13_mdct_alignment(
         "mdct_hypothesis": "",
         "vorbis_switch_ratio": float("nan"),
         "celt_ratio": float("nan"),
+        "ac3_ratio": float("nan"),
     }
 
     if audio_data is None or sample_rate is None:
@@ -182,7 +207,12 @@ def apply_rule_13_mdct_alignment(
     stationary = points < SCORE_HARD and is_stationary(mono, int(sample_rate))
     if stationary:
         logger.info("RULE 13: the spectrum does not move: the 2.1.0 readings abstain")
-    for name, read in (("vorbis-switch", _vorbis_switch_reading), ("celt", _celt_reading)):
+    readings = (
+        ("vorbis-switch", _vorbis_switch_reading),
+        ("celt", _celt_reading),
+        ("ac3", _ac3_reading),
+    )
+    for name, read in readings:
         if points >= SCORE_HARD or stationary:
             break
         more, more_reason = read(audio_data, mono, int(sample_rate), details)
@@ -249,6 +279,25 @@ def _celt_reading(
         f"R13: Opus (CELT) frame grid detected — hole density {ratio:.1f}x higher "
         f"at one 20 ms alignment, read at 48 kHz with the decoder's de-emphasis "
         f"undone (+{points}pts)"
+    )
+
+
+def _ac3_reading(
+    audio: np.ndarray, mono: np.ndarray, sample_rate: int, details: dict
+) -> tuple[int, str]:
+    """The AC-3 / E-AC-3 256-sample grid on the left and right channels."""
+    try:
+        ratio, residue = ac3_ratio(np.asarray(audio), sample_rate)
+    except Exception as exc:
+        logger.warning("RULE 13: AC-3 reading failed: %s", exc)
+        return 0, ""
+    details["ac3_ratio"] = float(ratio)
+    if np.isfinite(ratio):
+        logger.info("RULE 13: AC-3 ratio %.2f (residue %d)", ratio, residue)
+    points = _points(ratio, AC3_REVIEW, AC3_HARD)
+    return points, (
+        f"R13: AC-3 (Dolby Digital) block grid detected — hole density {ratio:.1f}x "
+        f"higher at one 256-sample alignment than at any other (+{points}pts)"
     )
 
 

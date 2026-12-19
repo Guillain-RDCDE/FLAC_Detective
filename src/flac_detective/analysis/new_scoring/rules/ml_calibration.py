@@ -11,7 +11,7 @@ mean something different from what they claim.
 
 This module maps ``p_raw`` to a calibrated ``p_cal`` using parameters fitted on
 a held-out labelled set (``ml/calibrate_model.py``) and bundled next to the
-TorchScript model as ``cnn_v4_stereo.calibration.json``. Two methods are
+model as ``cnn_v4_stereo.calibration.json``. Two methods are
 supported, both monotonic (they never reorder files, only rescale confidence):
 
 * **platt** — a logistic fit on the logit of ``p``:
@@ -38,7 +38,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Bundled calibration file, sitting next to cnn_v4_stereo.ts.pt. Optional.
+# Bundled calibration file, sitting next to cnn_v4_stereo.weights.pt. Optional.
 _CALIB_PATH = Path(__file__).resolve().parents[3] / "models" / "cnn_v4_stereo.calibration.json"
 
 # Process-level cache: load (and parse) the calibration file at most once.

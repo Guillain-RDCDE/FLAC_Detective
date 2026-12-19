@@ -170,6 +170,7 @@ def _run() -> None:
             advanced=args.advanced,
             on_event=on_event,
             repair_in_place=args.repair_in_place,
+            use_cache=not args.no_cache,
         )
 
     generate_final_report(

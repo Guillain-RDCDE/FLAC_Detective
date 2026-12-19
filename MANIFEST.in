@@ -7,7 +7,7 @@ include CHANGELOG.md
 prune scripts
 prune ml
 
-# Include bundled ML model weights (TorchScript .pt files) and the optional
+# Include bundled ML model weights (cnn_v4_stereo.weights.pt, a plain tensor dictionary) and the optional
 # probability-calibration mapping fitted for Rule 12 (cnn_v4_stereo.calibration.json).
 recursive-include src/flac_detective/models *.pt
 recursive-include src/flac_detective/models *.json

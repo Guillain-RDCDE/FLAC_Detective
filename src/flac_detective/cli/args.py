@@ -187,6 +187,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help=(
+            "Analyse every file, even those already analysed by this same version "
+            "with the same options and unchanged on disk since (same size, same "
+            "modification time). By default their verdicts are taken from the "
+            "result cache in your user cache directory, which makes a rescan of a "
+            "library nearly instant. The cache is safe to delete at any time. "
+            "Setting FLAC_DETECTIVE_NO_CACHE=1 does the same."
+        ),
+    )
+    parser.add_argument(
         "--advanced",
         action="store_true",
         help=(

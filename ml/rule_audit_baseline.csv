@@ -342,7 +342,7 @@ slug,label,codec,score,verdict,cutoff_freq,families,Rule1MP3Bitrate,Rule2Cutoff,
 020-06-Bola-Tigantabame,1,aacmf_256,31,WARNING,20500.0,cnn+stereo,0,0,,0,0,0,,0,,,31,0,0,
 021-13-Colombiafrica-The-Mystic-Orchestra-Rey-de-roc,1,aacmf_256,47,WARNING,16500.0,cnn,0,17,,0,0,0,,0,,0,30,0,0,
 024-15-Jordi-Savall-Concert-li-la-rougeville-gigue,1,aacmf_256,0,AUTHENTIC,22050.0,,0,0,,0,0,0,,-50,,,9,0,0,
-025-07-Bolalar-Lola,1,aacmf_256,31,WARNING,21250.0,cnn+stereo+temporal,0,0,,0,0,0,,-30,,,61,0,0,
+025-07-Bolalar-Lola,1,aacmf_256,85,FAKE_CERTAIN,21250.0,cnn+mdct+stereo+temporal,0,0,,0,0,0,,-30,,,30,55,0,30
 022-17-Michel-Legrand-It-s-good-to-be-alive-the-chas,1,aacmf_256,56,FAKE_CERTAIN,18750.0,spectral+stereo+temporal,50,6,,0,0,0,,0,0,0,0,0,0,
 023-01-Yusef-Lateef-Buddy-and-lou,1,aacmf_256,31,WARNING,20750.0,cnn+stereo,0,0,,0,0,0,,0,,,31,0,0,
 026-06-Oumou-Dioubat-Siyala,1,aacmf_256,80,FAKE_CERTAIN,20000.0,cnn+spectral+stereo+temporal,50,0,,0,0,0,0,0,0,,30,0,0,
@@ -360,7 +360,7 @@ slug,label,codec,score,verdict,cutoff_freq,families,Rule1MP3Bitrate,Rule2Cutoff,
 038-11-Red-Hot-Chili-Peppers-This-velvet-glove,1,aacmf_256,85,FAKE_CERTAIN,22050.0,cnn+mdct+stereo,0,0,,0,0,0,,-50,,,30,55,0,50
 039-13-Kat-Onoma-Change-blues,1,aacmf_256,31,WARNING,20750.0,cnn+stereo+temporal,0,0,,0,0,0,,0,,,31,0,0,
 040-11-Xploding-Plastix-Far-flung-tonic,1,aacmf_256,85,FAKE_CERTAIN,21000.0,cnn+mdct+stereo,0,0,,0,0,0,,-30,,,30,55,0,30
-041-07-Mondkopf-Summer-afternoon-on-the-carribean-se,1,aacmf_256,5,AUTHENTIC,19000.0,stereo,0,5,,0,0,0,,0,,,0,0,0,
+041-07-Mondkopf-Summer-afternoon-on-the-carribean-se,1,aacmf_256,60,FAKE_CERTAIN,19000.0,mdct+stereo,0,5,,0,0,0,,0,,,0,55,0,
 044-02-Various-Artists-Ka-mea-mea,1,aacmf_256,55,FAKE_CERTAIN,21250.0,mdct+stereo,0,0,,0,0,0,,-30,,,0,55,0,30
 045-08-DJ-Katapila-Trotro-instrumental,1,aacmf_256,77,FAKE_CERTAIN,17500.0,cnn+mdct+stereo,0,12,,0,0,0,,0,-20,0,30,55,0,
 042-04-Keletigui-et-ses-Tambourinis-Nadia,1,aacmf_256,70,SUSPICIOUS,22050.0,mdct,0,0,,0,0,0,,-50,,,15,55,0,50
@@ -372,7 +372,7 @@ slug,label,codec,score,verdict,cutoff_freq,families,Rule1MP3Bitrate,Rule2Cutoff,
 052-06-Papa-Wemba-Efeka-mandundu,1,aacmf_256,55,FAKE_CERTAIN,21500.0,mdct+stereo,0,0,,0,0,0,,-30,,,0,55,0,30
 053-03-Jupiter-Okwess-Ofakombolo,1,aacmf_256,105,FAKE_CERTAIN,20250.0,mdct+spectral+stereo+temporal,50,0,,0,0,0,0,0,,,,55,,
 050-08-Boubacar-Traor-Pierrette,1,aacmf_256,31,WARNING,21000.0,cnn+stereo,0,0,,0,0,0,,-30,,,61,0,0,
-051-07-Coldcut-x-On-U-Sound-Kajra-mohobbat-wala-feat,1,aacmf_256,37,WARNING,21000.0,mdct+stereo+temporal,0,0,,0,0,0,,-30,,,12,25,0,30
+051-07-Coldcut-x-On-U-Sound-Kajra-mohobbat-wala-feat,1,aacmf_256,0,AUTHENTIC,21000.0,stereo+temporal,0,0,,0,0,0,,-30,,,12,0,0,
 056-14-Hlamalani,1,aacmf_256,31,WARNING,22050.0,cnn+stereo,0,0,,0,0,0,,-50,,,81,0,0,
 057-02-Nass-El-Ghiwan-El-Mekkaoui-le-mecquois,1,aacmf_256,55,FAKE_CERTAIN,20750.0,mdct+stereo,0,0,,0,0,0,,0,,,0,55,0,
 058-01-Piny-Runa-Woko,1,aacmf_256,31,WARNING,20500.0,cnn+stereo+temporal,0,0,,0,0,0,,0,,,31,0,0,
@@ -868,7 +868,7 @@ slug,label,codec,score,verdict,cutoff_freq,families,Rule1MP3Bitrate,Rule2Cutoff,
 066-04-Etoile-de-Dakar-My-wa-wa,1,opus_256,58,FAKE_CERTAIN,20250.0,spectral+stereo,50,8,,0,0,0,0,0,0,,0,0,0,
 067-03-The-Streets-Let-s-push-things-forward,1,opus_256,35,WARNING,20000.0,mdct+stereo,0,10,,0,0,0,0,0,-30,,0,55,0,
 068-08-Eddie-Palmieri-Cal-Tjader-Bamboleate,1,opus_256,113,FAKE_CERTAIN,20250.0,mdct+spectral+stereo,50,8,,0,0,0,0,0,,,,55,,
-069-02-Eden-Ahbez-The-wanderer,1,opus_256,113,FAKE_CERTAIN,20250.0,mdct+spectral+stereo,50,8,,0,0,0,0,0,,,,55,,
+069-02-Eden-Ahbez-The-wanderer,1,opus_256,53,WARNING,20250.0,mdct+spectral+stereo,50,8,,0,0,0,0,0,-30,,0,25,0,
 072-05-Simo-Moumen-Samsara,1,opus_256,61,FAKE_CERTAIN,19750.0,mdct+stereo,0,11,,0,0,0,0,0,-20,,15,55,0,
 073-10-Vanilla-Fudge-Eleanor-rigby,1,opus_256,93,FAKE_CERTAIN,20250.0,cnn+mdct+temporal,0,8,,0,0,0,,0,,,30,55,0,
 070-02-Guts-Good-morning,1,opus_256,63,FAKE_CERTAIN,20000.0,cnn+mdct+stereo,0,10,,0,0,0,0,0,-30,,28,55,0,

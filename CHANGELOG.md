@@ -1,3 +1,80 @@
+## v2.7.0 (2026-12-19) — what the others read
+
+Another tool's comparison page listed what FLAC Detective did not read: Dolby
+Digital, Windows Media, HE-AAC without parametric stereo, a 16-bit master
+scaled or dithered into 24 bits, and the FLAC file's own checksum. Each was
+built here from the idea alone (no code taken), calibrated on our own genuine
+files and measured on a held-out set registered before the passes. Four ship;
+Windows Media was measured and is not used. Scans are also faster, a rescan of
+an unchanged library takes seconds, and the CNN works again with current PyTorch.
+
+### Added
+
+* **AC-3 / E-AC-3 (Dolby Digital) in a normal scan.** Rule 13 reads one more
+  codec grid, on the left and right channels with its own bars: AC-3's
+  256-sample blocks (512-point MDCT, Kaiser-Bessel window), at 48 kHz and below
+  only, where the codec exists. Held-out set, without the CNN: AC-3 192 kbps 40
+  of 40 and E-AC-3 256 kbps 40 of 40 caught (1 of 40 before), AC-3 448 kbps 29
+  of 40 (1 before).
+* **HE-AAC v1 (SBR without parametric stereo).** Rule 17 also reads how the
+  copied high band moves with its source: the band levels, frame by frame,
+  correlated with the band a fixed shift below. A copy gives one sharp peak at
+  its shift. Held-out HE-AAC v1 64 kbps, ffmpeg and Windows MediaFoundation:
+  22 and 19 of 40 caught without the CNN (3 each before), 26 and 26 with it
+  (4 each before).
+* **Fake 24-bit made with a gain or with dither.** The hi-res axis used to
+  read only zeroed low bits. A 16-bit master scaled by a gain before being written
+  as 24 bits sits on a lattice whose step is not a power of two; one with a few
+  bits of dither added sits within 12 LSB of the 16-bit grid. Either now reads
+  `PADDED_DEPTH`, with its own reason; the transcode verdict is not touched.
+  Held-out: gain ×0.89 39 of 40, gain ×0.71 39 of 40, 4-bit dither 40 of 40.
+* **The MD5 check: is this copy intact?** When the whole file is decoded, its
+  audio is hashed and compared with the MD5 its encoder stored. A mismatch is
+  reported beside the verdict as a damaged copy (`DAMAGED COPY` in the report,
+  an "MD5 mismatch" card in HTML, a GUI line, `md5_check` in the CSV and the
+  API), never inside it: a checksum says nothing about where the audio came
+  from.
+* **A result cache.** A file analysed before, unchanged since (same path, size
+  and modification time), by the same version with the same options, takes its
+  verdict from a cache in the user cache directory instead of being analysed
+  again. Errors, partial reads and files that needed a retry or a repair are
+  never stored. `--no-cache` (or `FLAC_DETECTIVE_NO_CACHE=1`) turns it off.
+
+### Changed
+
+* **Faster.** One open per file instead of one per block, the whole-file decode
+  reused when the windows already cover the file, window functions built once,
+  the MDCT readings' running median computed row by row (bit-identical), and one
+  numeric thread per worker process. With the new readings included, 24 genuine
+  files read one at a time on an idle machine take 42 % less time than with
+  2.6.1 (median 1.72 s a file, against 2.95 s).
+* **Rule 12's network no longer needs TorchScript.** torch 2.16 removed
+  `torch.jit.load`, and with it Rule 12 silently did nothing. The network is now
+  defined in plain PyTorch and the package ships the same tensors as a weights
+  file (`cnn_v4_stereo.weights.pt`); the logits match the old archive's to 3e-4.
+
+### Measured
+
+On 4,337 files, before and after, with and without the CNN: no labelled
+genuine file of 1,271 changes verdict, no genuine 24-bit file changes on the
+hi-res axis, no detection is lost on any arm, and no genuine file reads an MD5
+mismatch. Registration, two amendments and results:
+`ml/exchange/COMPETITOR_IDEAS_REGISTRATION_2026-12-18.md`.
+
+### Not addressed
+
+* **WMA is not read.** The 2048-sample grid reading was built and measured with
+  the others, but one labelled genuine recording carries a grid of its own at
+  that period, which put the bars high: the held-out WMA 128 and 192 kbps
+  transcodes were caught 18 and 22 times of 40 without the CNN, under the
+  registered minimum of 30. The instrument stays in `codec_grids.py`; Rule 13
+  does not use it.
+* MP2 and Musepack (a 32-band filterbank none of the grids models): caught as
+  often as before. A gain-scaled 16-bit master with 1 LSB of TPDF dither on top
+  fills the lattice in and still reads as genuine 24-bit. AC-3 through Windows
+  MediaFoundation was not measured: no AC-3 encoder is installed on the
+  measurement machine.
+
 ## v2.6.1 (2026-11-16) — four folders, one window
 
 ### Fixed

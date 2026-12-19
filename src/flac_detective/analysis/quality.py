@@ -585,6 +585,70 @@ def _trailing_zero_bits(values: np.ndarray) -> int:
     return int(tz.min())
 
 
+# 2.7.0: two ways a 16-bit source reaches a 24-bit container WITHOUT leaving its
+# low byte at zero, so the trailing-zero count above reads them as 24-bit. Bars
+# calibrated on 24-bit files of the genuine population alone
+# (ml/exchange/COMPETITOR_IDEAS_REGISTRATION_2026-12-18.md).
+#
+# * A gain applied in the 24-bit domain (normalisation, a volume change) maps
+#   every 16-bit value k to round(g * 256 * k): the values used form a lattice
+#   g * 256 apart. A genuine 24-bit recording uses neighbouring values.
+#   Lattices whose step is a power of two are a native 17-20-bit converter's
+#   (or plain padding, read above) and are left alone.
+# * Dither of a few 24-bit LSB added to a 16-bit source keeps nearly every
+#   sample within a few LSB of a multiple of 256.
+_LATTICE_LOUD_DBFS = -60.0
+_LATTICE_MIN_SAMPLES = 20_000
+_LATTICE_WINDOWS = (1 << 12, 1 << 14, 1 << 16, 1 << 18)
+_LATTICE_MIN_UNIQUE = 64
+_LATTICE_MIN_GAP = 16
+_LATTICE_REGULAR_SHARE = 0.7
+_NEAR_GRID_LSB = 12
+NEAR_GRID_SHARE_BAR = 0.97
+
+
+def _is_power_of_two_step(step: float) -> bool:
+    nearest = 2.0 ** round(np.log2(max(step, 1.0)))
+    return bool(abs(step - nearest) <= 1.0)
+
+
+def lattice_reading(q24: np.ndarray) -> dict[str, float]:
+    """The 16-bit lattice a 24-bit signal may still sit on.
+
+    Args:
+        q24: Samples as 24-bit integers (any shape).
+
+    Returns:
+        ``near_grid_share``: of the samples louder than -60 dBFS, the share
+        within 12 LSB of a multiple of 256 (about 0.1 for a genuine 24-bit
+        signal); ``lattice_step``: the regular spacing of the values used, when
+        they form a lattice whose step is not a power of two, else NaN. Both
+        NaN when too few loud samples were read.
+    """
+    magnitude = np.abs(q24.astype(np.int64)).ravel()
+    loud = magnitude[magnitude >= int((1 << 23) * 10 ** (_LATTICE_LOUD_DBFS / 20))]
+    if loud.size < _LATTICE_MIN_SAMPLES:
+        return {"near_grid_share": float("nan"), "lattice_step": float("nan")}
+    residue = loud % 256
+    near = float((np.minimum(residue, 256 - residue) <= _NEAR_GRID_LSB).mean())
+    step = float("nan")
+    for low in _LATTICE_WINDOWS:
+        used = np.unique(magnitude[(magnitude >= low) & (magnitude < 4 * low)])
+        if used.size < _LATTICE_MIN_UNIQUE:
+            continue
+        gaps = np.diff(used)
+        median_gap = float(np.median(gaps))
+        regular = float((np.abs(gaps - median_gap) <= 2).mean())
+        if (
+            float(np.percentile(gaps, 10)) > _LATTICE_MIN_GAP
+            and regular >= _LATTICE_REGULAR_SHARE
+            and not _is_power_of_two_step(median_gap)
+        ):
+            step = median_gap
+            break
+    return {"near_grid_share": near, "lattice_step": step}
+
+
 def estimate_true_depth(filepath: Path) -> dict[str, Any]:
     """Read the bits a file actually uses, in windows spread over its length.
 
@@ -601,6 +665,7 @@ def estimate_true_depth(filepath: Path) -> dict[str, Any]:
     min_tz = 32
     nonzero = 0
     windows = 0
+    kept: list[np.ndarray] = []
     with sf.SoundFile(str(filepath)) as handle:
         frames = handle.frames
         if frames <= 0:
@@ -630,6 +695,7 @@ def estimate_true_depth(filepath: Path) -> dict[str, Any]:
                 continue
             nonzero += int(flat.size)
             min_tz = min(min_tz, _trailing_zero_bits(flat))
+            kept.append(flat)
     if nonzero == 0:
         return {"estimated_depth": 0, "nonzero_samples": 0, "windows_read": windows}
     if min_tz >= 16:
@@ -638,7 +704,17 @@ def estimate_true_depth(filepath: Path) -> dict[str, Any]:
         depth = 24
     else:
         depth = 32
-    return {"estimated_depth": depth, "nonzero_samples": nonzero, "windows_read": windows}
+    reading: dict[str, Any] = {
+        "estimated_depth": depth,
+        "nonzero_samples": nonzero,
+        "windows_read": windows,
+        "near_grid_share": float("nan"),
+        "lattice_step": float("nan"),
+    }
+    if depth == 24:
+        # The int32 is left-justified: a 24-bit sample is its top 24 bits.
+        reading.update(lattice_reading(np.concatenate(kept) >> 8))
+    return reading
 
 
 class BitDepthDetector(QualityDetector):
@@ -680,14 +756,36 @@ class BitDepthDetector(QualityDetector):
                 "details": "No non-silent audio in the windows read; depth not assessed",
             }
         is_padded = estimated < reported_depth
+        evidence = "padding" if is_padded else ""
+        if not is_padded and estimated == 24:
+            # 16-bit content whose low byte is not zero (2.7.0): a gain lattice,
+            # or a source dithered by a few LSB. Either one is 16-bit audio.
+            if np.isfinite(reading["lattice_step"]):
+                evidence = "gain"
+            elif reading["near_grid_share"] >= NEAR_GRID_SHARE_BAR:
+                evidence = "dither"
+            if evidence:
+                is_padded = True
+                estimated = 16
+        details = {
+            "padding": f"{reported_depth}-bit file contains only {estimated}-bit data",
+            "gain": (
+                f"{reported_depth}-bit file holds 16-bit audio scaled by a gain: its "
+                f"sample values sit on a lattice {reading['lattice_step']:.0f} steps apart"
+            ),
+            "dither": (
+                f"{reported_depth}-bit file holds 16-bit audio with low-level dither: "
+                f"{reading['near_grid_share']:.1%} of its loud samples are within "
+                f"{_NEAR_GRID_LSB} steps of the 16-bit grid"
+            ),
+        }
         return {
             "is_fake_high_res": is_padded,
             "estimated_depth": estimated,
-            "details": (
-                f"{reported_depth}-bit file contains only {estimated}-bit data"
-                if is_padded
-                else f"True {reported_depth}-bit"
-            ),
+            "depth_evidence": evidence,
+            "near_grid_share": reading["near_grid_share"],
+            "lattice_step": reading["lattice_step"],
+            "details": details.get(evidence, f"True {reported_depth}-bit"),
         }
 
 

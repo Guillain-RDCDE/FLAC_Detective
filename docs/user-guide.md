@@ -83,7 +83,7 @@ flac-detective /music --format html --output report.html
 |---|---|---|
 | `text` (default) | reading | human-friendly report + console summary |
 | `json` | automation | full result objects, parse with `jq` etc. |
-| `csv` | **triaging a whole library** | one row per file, **sorted by score (most suspicious first)**; open in any spreadsheet to sort/filter. Columns: `rank, score, verdict, hires_verdict, filename, cutoff_freq_hz, sample_rate, bit_depth, reason, filepath` |
+| `csv` | **triaging a whole library** | one row per file, **sorted by score (most suspicious first)**; open in any spreadsheet to sort/filter. Columns: `rank, score, verdict, hires_verdict, filename, cutoff_freq_hz, sample_rate, bit_depth, reason, filepath, md5_check` |
 | `html` | **seeing the evidence** | a single self-contained `.html` (no external assets) with a sortable/filterable triage table **and an inline spectrum plot for every flagged file** — the MP3 "cliff" is visible to the eye, with the detected cutoff marked. Plots are drawn for flagged files only; a file that isn't natively readable simply shows no plot |
 
 When a scan finds suspicious files, the console summary also prints the **top suspects
@@ -96,7 +96,22 @@ those too — in the default report as `🎚️ FAKE HI-RES` under "FILES TO LOO
 `--advanced` as a "FAKE HI-RES FILES" table with the verdict (`UPSAMPLED`,
 `PADDED_DEPTH`, `UPSAMPLED_AND_PADDED`) and the reading behind it. The CSV carries it
 as `hires_verdict`, the GUI as its "Hi-res" column. It never changes the transcode
-verdict. 32-bit integer FLAC (FLAC 1.4+) is analysed too.
+verdict. 32-bit integer FLAC (FLAC 1.4+) is analysed too. Since v2.7.0 it also
+names the 24-bit file made from a 16-bit source **with a gain** (a volume change
+applied after the padding) or **with a few bits of dither** added on top: both
+used to pass as genuine 24-bit, and both read `PADDED_DEPTH` now, with the
+reason in its own words.
+
+**A damaged copy is a third finding, also on its own line (v2.7.0).** A FLAC file
+stores an MD5 checksum of the audio it was encoded from. When the whole file is
+decoded, that checksum is checked: if the decoded audio does not match it, the
+copy is damaged (a bad download, a failing drive) and the report says so: `DAMAGED
+COPY` in the default report, an "MD5 MISMATCH" table in `--advanced`, a card and
+a badge in the HTML report, the `md5_check` column in the CSV (`verified`,
+`mismatch`, `not_set` when the encoder wrote no checksum, `not_checked` when the
+file was not decoded whole) and a line in the GUI. It never changes the
+transcode verdict: a transcode can have a perfect checksum, and a genuine file can
+be damaged. Get the file again.
 
 ### Analysis Options
 
@@ -113,7 +128,20 @@ flac-detective /music --sample-duration 15
 
 # Deep mode: run the ML rule (CNN) on every file
 flac-detective /music --deep
+
+# Analyse every file again, even those the result cache already knows
+flac-detective /music --no-cache
 ```
+
+> **Scanning the same library again is fast (since v2.7.0).** The verdict of a file
+> that has not changed since it was analysed (same path, size and modification time),
+> by the same version with the same options, is taken from a result cache in your
+> user cache directory (`%LOCALAPPDATA%\flac-detective\` on Windows,
+> `~/.cache/flac-detective/` elsewhere, or the folder named by
+> `FLAC_DETECTIVE_CACHE_DIR`). A new version, a changed file or other options mean a
+> new analysis. Errors, partial reads and files that needed a retry or a repair are
+> never stored. `--no-cache` (or `FLAC_DETECTIVE_NO_CACHE=1`) analyses everything
+> again; the cache file is safe to delete at any time.
 
 > **What a normal scan already does for AAC and Vorbis (since v1.20.0).** Before it clears a
 > file the quick rules found nothing on, a normal scan asks Rule 13, which reads the MDCT
@@ -122,9 +150,11 @@ flac-detective /music --deep
 > file. Since v1.20.1 it also asks on files with a low cutoff, which is where a
 > low-bitrate Vorbis encode lands (`-q1`: 31 of 33 caught without the ML extra, 33 with
 > it). Since v2.1.0 it also reads **Opus**, **Vorbis at every quality** (`-q10`
-> included) and **HE-AAC v2** in a normal scan (issue #12). It does **not** read Apple's
-> AAC encoder (the iTunes and Apple Music format) well, nor MP3 320 / VBR: those still
-> need `--deep`. HE-AAC v1 at low bitrates (64 kbps) is mostly out of reach.
+> included) and **HE-AAC v2** in a normal scan (issue #12). Since v2.7.0 it also reads
+> **Dolby Digital** (AC-3 and E-AC-3, at 48 kHz and below) and, about half the time,
+> **HE-AAC v1** at 64 kbps (22 of 40 on the held-out set, 26 with the ML extra). It does
+> **not** read Apple's AAC encoder (the iTunes and Apple Music format) well, nor MP3 320 /
+> VBR: those still need `--deep`. Windows Media (WMA) is not read.
 >
 > **When to use `--deep`.** A normal scan keeps things fast by skipping the ML rule (Rule
 > 12, the CNN) on files the quick heuristic rules and Rule 13 clear. That's the right default

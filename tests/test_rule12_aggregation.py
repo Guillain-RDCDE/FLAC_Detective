@@ -3,7 +3,7 @@
 Needs torch (importorskip), so it is skipped where the ML extra isn't installed.
 A stateful fake model returns a different probability per successive call (one
 call per window), letting us check the mean/spread aggregation without a real
-TorchScript model or audio decode.
+CNN or audio decode.
 """
 
 from __future__ import annotations

@@ -43,7 +43,10 @@ def test_csv_header_and_columns(tmp_path):
         "bit_depth",
         "reason",
         "filepath",
+        "md5_check",
     }
+    # md5_check (2.7.0) was appended: every older column keeps its position.
+    assert list(rows[0].keys())[-1] == "md5_check"
     # Cutoff rounds to an int; absent cutoff stays blank.
     assert rows[0]["cutoff_freq_hz"] == ""
     # Hi-res verdict blank for an ordinary file (no/NOT_HIRES value).

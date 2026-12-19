@@ -7,7 +7,7 @@ from typing import Any
 
 from ..__version__ import __version__
 from ..analysis.new_scoring import determine_verdict
-from .common import display_path, rank_by_score, verdict_of
+from .common import MD5_MISMATCH_ADVICE, display_path, md5_mismatch, rank_by_score, verdict_of
 from .evidence import RULE_LABEL, deciding_evidence
 from .statistics import calculate_statistics
 
@@ -75,7 +75,14 @@ class TextReporter:
             r for r in results if is_fake_hires(r) and verdict_of(r) not in FLAGGED_VERDICTS
         ]
 
-        attention = len(flagged) + len(fake_hires)
+        # Damaged copies whose verdict did not already put them on the list.
+        damaged = [
+            r
+            for r in results
+            if md5_mismatch(r) and verdict_of(r) not in FLAGGED_VERDICTS and not is_fake_hires(r)
+        ]
+
+        attention = len(flagged) + len(fake_hires) + len(damaged)
         lines = [
             "=" * self.width,
             f" FLAC DETECTIVE — {datetime.now().strftime('%Y-%m-%d %H:%M')}",
@@ -83,7 +90,7 @@ class TextReporter:
             f" {len(results)} file(s) checked · {attention} need attention.",
             "",
         ]
-        if flagged or fake_hires:
+        if flagged or fake_hires or damaged:
             lines.append(" FILES TO LOOK AT")
             lines.append("")
             for r in flagged:
@@ -104,6 +111,13 @@ class TextReporter:
                     "resolution on the label."
                 )
                 lines.append("")
+            for r in results:
+                # Every damaged copy is named here, flagged or not: a second
+                # entry for a file already listed says what the first did not.
+                if md5_mismatch(r):
+                    lines.append(f" 🧩  DAMAGED COPY — {self._get_display_path(r, scan_paths)}")
+                    lines.append(f"      → {MD5_MISMATCH_ADVICE}")
+                    lines.append("")
         else:
             lines.append(" All clear — no transcodes or fakes found. Everything looks genuine.")
             lines.append("")
@@ -328,6 +342,35 @@ class TextReporter:
         lines.append("-" * self.width)
         return lines
 
+    def _md5_lines(self, results: list[dict[str, Any]], scan_paths: list[Path] | None) -> list[str]:
+        """Files whose STREAMINFO MD5 disagrees with their decoded audio.
+
+        Integrity beside the verdict (``analysis/integrity.py``): the table
+        lists every mismatch whatever its verdict, and the summary line counts
+        what was checked, so "no mismatch" is never read as "all verified".
+        """
+        counts: dict[str, int] = {}
+        for r in results:
+            state = r.get("md5_check", "not_checked")
+            counts[state] = counts.get(state, 0) + 1
+        tally = (
+            f"{counts.get('verified', 0)} verified, {counts.get('not_set', 0)} without a "
+            f"checksum, {counts.get('not_checked', 0)} not checked"
+        )
+        mismatched = [r for r in results if md5_mismatch(r)]
+        if not mismatched:
+            return [f" No MD5 mismatch ({tally}).", "-" * self.width]
+        lines = [
+            f" MD5 MISMATCH — DAMAGED COPIES ({len(mismatched)}; {tally})",
+            f" {'Icon':<4} | {'File'}",
+            " " + "-" * (self.width - 2),
+        ]
+        for result in mismatched:
+            lines.append(f" [md5] | {self._get_display_path(result, scan_paths)}")
+        lines.append(f"      {MD5_MISMATCH_ADVICE}")
+        lines.append("-" * self.width)
+        return lines
+
     def _fake_hires_lines(
         self, fake_hires: list[dict[str, Any]], scan_paths: list[Path] | None
     ) -> list[str]:
@@ -396,6 +439,7 @@ class TextReporter:
             + self._suspicious_lines(suspicious, scan_paths)
             + self._corrupted_lines(corrupted, scan_paths)
             + self._fake_hires_lines(fake_hires, scan_paths)
+            + self._md5_lines(results, scan_paths)
             + [self._recommendation_line(stats)]
         )
 

@@ -2,8 +2,8 @@
 
 This directory holds the ML side of **Rule 12** — the one that asks "is
 this FLAC actually a FLAC, or did someone transcode an MP3 and rename the
-extension?" The model currently shipping (`cnn_v4_stereo.ts.pt`, since
-**v0.14.0**) is a fine-tuned **2-channel (mid+side) EfficientNet-B0** at
+extension?" The model currently shipping (`cnn_v4_stereo`, since **v0.14.0**;
+bundled as `cnn_v4_stereo.weights.pt` since 2.7.0, see below) is a fine-tuned **2-channel (mid+side) EfficientNet-B0** at
 **balanced accuracy 0.905** — 95.1 % real-library specificity (with the
 <7 kHz reliability gate), 94 % recall on transcoded. Earlier mono models
 (`cnn_v2`/`cnn_v3`) are part of the story below, not what ships.
@@ -57,11 +57,13 @@ ml/trimmed/  --(tar | ssh)-->  dataset/authentic/
                                           |
                               (download cnn_v4_stereo.ts.pt)
                                           |
+                                   export_weights.py  (since 2.7.0)
+                                          |
                                           v
 [Local]
    |
    v
-src/flac_detective/models/cnn_v4_stereo.ts.pt
+src/flac_detective/models/cnn_v4_stereo.weights.pt   (ml/export_weights.py)
    |
    v
 Rule12MLClassifier (12th scoring rule)
@@ -81,6 +83,7 @@ Rule12MLClassifier (12th scoring rule)
 | `extract_features.py` | Compute 128-mel-bin log-power spectrograms for a 10 s middle clip of every file. **Sample rate is 44 100 Hz** — see lessons below. |
 | `train.py` | Train the EfficientNet-B0 classifier with Mixup + WeightedRandomSampler, save best checkpoint by `balanced_acc`. |
 | `export_torchscript.py` | Trace the best checkpoint to TorchScript for runtime use. |
+| `export_weights.py` | Extract the TorchScript archive's tensors into the plain `cnn_v4_stereo.weights.pt` the package bundles since 2.7.0 (torch 2.16 has no `torch.jit.load`), and check the rebuilt network gives the same logits. |
 | `run_pipeline.sh` | Chain the four GPU-side stages (transcode → features → train → export). |
 | `emit_probs.py` | Walk a labelled corpus through the **shipped** inference (`infer_file_probability`, multi-window + calibration) and write a `p_raw,label` CSV — the input for `calibrate_model.py`. |
 | `calibrate_model.py` | Fit a monotonic Platt/isotonic mapping `p_raw → p_cal` (Newton-Raphson / PAVA, no sklearn) and write `cnn_v4_stereo.calibration.json`. Reports Brier/ECE before vs after. |
@@ -196,7 +199,8 @@ way, skip down to "Six attempts" — that's the fun part.
   | recall (authentic) = specificity | **80.0%** |
   | tp / fp / fn / tn             | 7730 / 178 / 1166 / 712 |
 
-- **Runtime size**: 16 MB TorchScript, bundled in the wheel.
+- **Runtime size**: 16 MB, bundled in the wheel (TorchScript up to 2.6, plain
+  weights since 2.7.0).
 
 ### Why v3 beats v2 — including on size
 
@@ -860,7 +864,7 @@ cd /root/flac-detective-ml
 bash setup_hetzner.sh      # one-time provisioning (PyTorch, librosa, etc.)
 bash run_pipeline.sh       # ~2 h end-to-end for ~2 200 files
 
-# Pull the trained TorchScript back
+# Pull the trained TorchScript back, then extract its weights (ml/export_weights.py)
 scp GPU_HOST:/root/flac-detective-ml/models/cnn_v4_stereo.ts.pt src/flac_detective/models/
 ```
 

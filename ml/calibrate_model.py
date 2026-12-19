@@ -42,7 +42,7 @@ from typing import List, Tuple
 
 import numpy as np
 
-# Default destination: bundled next to the TorchScript model.
+# Default destination: bundled next to the model weights.
 _DEFAULT_OUT = (
     Path(__file__).resolve().parent.parent
     / "src"

@@ -136,3 +136,119 @@ def _coherence_at(mono: np.ndarray, sample_rate: int) -> tuple[float, int]:
         if not np.isfinite(best[0]) or value > best[0]:
             best = (value, shift)
     return best
+
+
+# --- 2.7.0: the envelope of the copy ------------------------------------------
+#
+# The coherence above reads the phase a copy keeps. HE-AAC v1 at 64 kbps defeats
+# it on most files (issue #12 registration: 6 of 40 caught): the decoder's
+# envelope adjustment, noise floor and added sinusoids leave too little of the
+# copied phase in the median. The copy keeps something else: the time course of
+# its energy. Within one envelope period the rebuilt subband rises and falls
+# with the subband it was copied from, so the log-energy trajectories of the two
+# correlate, at the one shift the decoder used, once the envelope every subband
+# shares (a drum hit, a fade) is taken out. Natural partials in two subbands
+# share that common envelope and little else. (After FLAC Verifier's SBR
+# detector, which correlates magnitude trajectories across a 3.5-9.5 kHz shift;
+# reimplemented from the description, no code shared.)
+#
+#     L[t, k] = 10 log10 |X[t, k]|^2, minus its median over subbands at t
+#     Z       = L standardised over t, per segment and subband
+#     r(k, p) = mean_t Z[t, k] Z[t, k - p]          (one segment)
+#     traj(p)  = median over live (segment, k) of r(k, p), p from 3.5 to 9.5 kHz
+#     sharp(p) = traj(p) - (traj(p - 2) + traj(p + 2)) / 2
+#     trajectory = max sharp, minus the largest sharp more than 2 shifts from it
+#
+# The sharpness of a peak, not its height. A copy lifts ONE shift (and, through
+# the STFT's leakage, its two neighbours): on the development HE-AAC v1 files
+# traj reads +0.14 at the copy's shift, +0.08 and +0.07 beside it, and 0.00 and
+# -0.03 two subbands away. Natural music reads a smooth curve, highest at the
+# smallest shift (subbands close in frequency share more), and a 78 rpm transfer
+# whose high band is surface noise reads 0.1 at every shift: as high as the
+# copy, and as flat. And the copy's peak is the ONLY one: a synthesiser rich in
+# evenly spaced partials (DJ Katapila, *Trotro instrumental*, labelled genuine)
+# reads a curve that oscillates, peaks 7 shifts apart each as sharp as a copy's
+# (0.15 / 0.17); the runner-up peak is subtracted. A shift enters only with
+# MIN_TRAJECTORY_CELLS live cells:
+# on a recording whose high band is nearly empty, a median over a handful of
+# cells jumps by 0.3 from one shift to the next.
+#
+# Same STFT geometry, segments, high band and live floor as the coherence.
+
+TRAJECTORY_SHIFT_HZ = (3500.0, 9500.0)
+TRAJECTORY_NEIGHBOUR = 2
+MIN_TRAJECTORY_CELLS = 128
+
+
+def replication_trajectory(mono: np.ndarray, sample_rate: int) -> tuple[float, int]:
+    """Return ``(trajectory_contrast, shift_in_subbands)``; ``(nan, -1)`` if unreadable.
+
+    Above ``READ_RATE_MAX``: the higher reading at the two ``DECODER_RATES``.
+    """
+    if sample_rate <= READ_RATE_MAX:
+        return _sharpest_peak(trajectory_curve(mono, sample_rate))
+    best = (float("nan"), -1)
+    for target in DECODER_RATES:
+        curve = trajectory_curve(_brought_down(mono, sample_rate, target), target)
+        reading = _sharpest_peak(curve)
+        if np.isfinite(reading[0]) and not (np.isfinite(best[0]) and best[0] >= reading[0]):
+            best = reading
+    return best
+
+
+def _sharpest_peak(curve: dict[int, float]) -> tuple[float, int]:
+    """The sharpest peak of ``traj`` less the sharpest one elsewhere, and its shift."""
+    d = TRAJECTORY_NEIGHBOUR
+    sharp = {
+        shift: value - (curve[shift - d] + curve[shift + d]) / 2
+        for shift, value in curve.items()
+        if shift - d in curve and shift + d in curve
+    }
+    if len(sharp) < 2 * d + 2:
+        return float("nan"), -1
+    peak = max(sharp, key=lambda s: sharp[s])
+    elsewhere = [v for s, v in sharp.items() if abs(s - peak) > d]
+    if not elsewhere:
+        return float("nan"), -1
+    return float(sharp[peak] - max(elsewhere)), peak
+
+
+def trajectory_curve(mono: np.ndarray, sample_rate: int) -> dict[int, float]:
+    """``traj(p)`` for every shift ``p`` that has live cells, at ``sample_rate`` as given."""
+    x = np.asarray(mono, dtype=np.float32)
+    window = np.hanning(STFT_SIZE).astype(np.float32)
+    total = (len(x) - STFT_SIZE) // STFT_HOP
+    if total < SEGMENT_FRAMES * 4:
+        return {}
+    starts = np.linspace(
+        0, total - SEGMENT_FRAMES, min(N_SEGMENTS, total // SEGMENT_FRAMES)
+    ).astype(int)
+    width = sample_rate / STFT_SIZE
+    k_lo = int(HIGH_BAND_HZ[0] / width)
+    k_hi = int(min(HIGH_BAND_HZ[1], sample_rate / 2 - 1000) / width)
+    p_lo = round(TRAJECTORY_SHIFT_HZ[0] / width)
+    p_hi = round(TRAJECTORY_SHIFT_HZ[1] / width)
+    if k_hi <= k_lo:
+        return {}
+
+    cells: dict[int, list[np.ndarray]] = {p: [] for p in range(p_lo, p_hi + 1)}
+    for start in starts:
+        index = (start + np.arange(SEGMENT_FRAMES))[:, None] * STFT_HOP + np.arange(STFT_SIZE)
+        power = np.abs(np.fft.rfft(x[index] * window, axis=1)[:, :QMF_BANDS]) ** 2
+        energy = power.sum(axis=0)
+        live = energy > energy.max() * 10 ** (LIVE_FLOOR_DB / 10)
+        level = 10 * np.log10(power + 1e-12)
+        level -= np.median(level[:, 2:], axis=1, keepdims=True)
+        level -= level.mean(axis=0)
+        z = level / (level.std(axis=0) + 1e-9)
+        for shift in cells:
+            ks = np.arange(max(k_lo, shift + 2), k_hi)
+            ks = ks[live[ks] & live[ks - shift]]
+            if ks.size:
+                cells[shift].append((z[:, ks] * z[:, ks - shift]).mean(axis=0))
+    curve = {}
+    for shift, parts in cells.items():
+        values = np.concatenate(parts) if parts else np.zeros(0)
+        if values.size >= MIN_TRAJECTORY_CELLS:
+            curve[shift] = float(np.median(values))
+    return curve

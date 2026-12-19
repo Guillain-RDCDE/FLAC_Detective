@@ -91,6 +91,17 @@ class AudioCache:
         assert self._full_audio is not None  # noqa: S101 - narrows the type for mypy
         return self._full_audio
 
+    def complete_audio_if_loaded(self) -> tuple[np.ndarray, int] | None:
+        """The full decode if it is already in memory and complete, else None.
+
+        Never decodes: a caller that has its own way of reading the file keeps
+        it for the cases this cannot serve (nothing loaded yet, or a partial
+        read, where reading the file again fails the way it always has).
+        """
+        if self._full_audio is None or self._is_partial:
+            return None
+        return self._full_audio
+
     def is_partial(self) -> bool:
         """Check if cached audio is partial (incomplete read).
 

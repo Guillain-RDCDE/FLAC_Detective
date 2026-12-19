@@ -83,16 +83,26 @@ def temporal_seam(x: np.ndarray, sample_rate: int) -> tuple[float, float]:
     window = np.hanning(FFT_SIZE).astype(np.float32)
     hop = FFT_SIZE // 2
 
-    frames = []
-    for start in range(0, len(x) - FFT_SIZE, hop):
+    # Filled in place rather than collected in a list and stacked: the stack was
+    # a second copy of the whole spectrogram, the largest array of this rule.
+    # The dtype is the one rfft returns (float32 input stays float32 on NumPy 2,
+    # widens on NumPy 1), taken from the first row, as the stack used to.
+    starts = range(0, len(x) - FFT_SIZE, hop)
+    spec: np.ndarray | None = None
+    kept = 0
+    for start in starts:
         block = x[start : start + FFT_SIZE] * window
         if float(np.abs(block).mean()) < 1e-6:
             continue
-        frames.append(np.abs(np.fft.rfft(block)))
-    if len(frames) < MIN_FRAMES:
+        row = np.abs(np.fft.rfft(block))
+        if spec is None:
+            spec = np.empty((len(starts), row.shape[0]), dtype=row.dtype)
+        spec[kept] = row
+        kept += 1
+    if spec is None or kept < MIN_FRAMES:
         return float("nan"), float("nan")
 
-    spec = np.asarray(frames)
+    spec = spec[:kept]
     freqs = np.fft.rfftfreq(FFT_SIZE, 1.0 / sample_rate)
     band = np.where((freqs >= BAND_LO_HZ) & (freqs <= min(freqs[-1], BAND_HI_HZ)))[0]
     if band.size < 4 * HALF_WIDTH + 2:

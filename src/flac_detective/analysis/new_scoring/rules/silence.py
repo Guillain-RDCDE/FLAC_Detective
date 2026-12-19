@@ -1,16 +1,48 @@
 """Silence analysis rules (Rule 7)."""
 
 import logging
+from typing import TYPE_CHECKING
 
+import numpy as np
 import soundfile as sf
 
 from ..silence import analyze_silence_ratio, detect_clicks_and_pops, detect_vinyl_noise
 
+if TYPE_CHECKING:
+    from ...audio_cache import AudioCache
+
 logger = logging.getLogger(__name__)
 
 
+def _decoded_audio(file_path: str, cache: "AudioCache | None") -> tuple[np.ndarray, int]:
+    """The file's samples, from the analysis cache when it holds them whole.
+
+    Rule 7 used to decode the file again for each of its two phases, on top of
+    the decode every other rule shares: up to three full decodes per file, and
+    two extra copies of a long track in memory at once. The cache holds the
+    same samples — the same local file, read by the same ``sf.read`` at the
+    same float64 dtype — so reading it changes nothing but the cost. Only a
+    complete read is used; a partial one keeps the direct read, whose failure
+    on a damaged file is the behaviour this rule has always had.
+
+    ``sf.read`` returns a mono file as a 1-D array and the cache keeps it 2-D,
+    so a single channel is taken out of its column, as the direct read gives it.
+    """
+    loaded = cache.complete_audio_if_loaded() if cache is not None else None
+    if loaded is None:
+        data, rate = sf.read(file_path)
+        return np.asarray(data), int(rate)
+    data, rate = loaded
+    if data.ndim > 1 and data.shape[1] == 1:
+        data = data[:, 0]
+    return np.asarray(data), int(rate)
+
+
 def apply_rule_7_silence_analysis(
-    file_path: str, cutoff_freq: float, sample_rate: int
+    file_path: str,
+    cutoff_freq: float,
+    sample_rate: int,
+    cache: "AudioCache | None" = None,
 ) -> tuple[int, list[str], float | None]:
     """Apply Rule 7: Silence Analysis and Vinyl Noise Detection (IMPROVED - 3 PHASES).
 
@@ -47,6 +79,8 @@ def apply_rule_7_silence_analysis(
         file_path: Path to the FLAC file
         cutoff_freq: Detected cutoff frequency in Hz
         sample_rate: Sample rate in Hz
+        cache: The analysis cache. When it already holds the complete decode,
+            both phases read it instead of decoding the file again.
 
     Returns:
         Tuple of (score_delta, list_of_reasons, silence_ratio)
@@ -72,7 +106,8 @@ def apply_rule_7_silence_analysis(
     # ========== PHASE 1: DITHER TEST ==========
     # analyze_silence_ratio is imported at module level
 
-    ratio, status, _, _ = analyze_silence_ratio(file_path)
+    complete = cache if cache is not None and cache.complete_audio_if_loaded() else None
+    ratio, status, _, _ = analyze_silence_ratio(file_path, cache=complete)
 
     if ratio is None:
         logger.info(f"RULE 7 Phase 1: Analysis failed or skipped ({status})")
@@ -103,7 +138,7 @@ def apply_rule_7_silence_analysis(
     # detect_vinyl_noise is imported at module level
 
     try:
-        audio_data, sr = sf.read(file_path)
+        audio_data, sr = _decoded_audio(file_path, cache)
         is_vinyl, vinyl_details = detect_vinyl_noise(audio_data, sr, cutoff_freq)
 
         if is_vinyl:

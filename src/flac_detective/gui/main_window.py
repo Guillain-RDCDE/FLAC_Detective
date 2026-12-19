@@ -50,6 +50,7 @@ from ..analysis.audio_formats import (
 )
 from ..cli.discovery import create_non_flac_result
 from ..presentation import plain_explanation, verdict_plain
+from ..reporting.common import MD5_MISMATCH_ADVICE, md5_mismatch
 from ..reporting.evidence import deciding_evidence
 from ..update_check import OPT_OUT_ENV
 from ..updater import consume_install_report
@@ -69,6 +70,14 @@ if TYPE_CHECKING:  # imported lazily at runtime (heavy scipy / matplotlib import
 # every probe-able container (a lossy one is then reported, not analysed). The
 # same sets the CLI reads, so the two front ends cannot drift apart.
 _AUDIO_GLOB_EXTS = tuple(sorted(NATIVE_SUFFIXES | PROBE_SUFFIXES))
+
+# The STREAMINFO MD5 check, beside the verdict (analysis/integrity.py).
+_MD5_LABEL = {
+    "verified": "Verified",
+    "mismatch": "Mismatch — damaged copy",
+    "not_set": "Not set by the encoder",
+    "not_checked": "Not checked",
+}
 
 _HIRES_LABEL = {
     "UPSAMPLED": "Upsampled",
@@ -727,6 +736,7 @@ class MainWindow(QMainWindow):
                 f"{cutoff / 1000:.1f} kHz" if isinstance(cutoff, (int, float)) and cutoff else "—",
             ),
             ("Hi-res", _HIRES_LABEL.get(hires, hires) or "—"),
+            ("MD5", _MD5_LABEL.get(r.get("md5_check", ""), "—")),
         ]
         for i, (name, value) in enumerate(fields):
             row, col = divmod(i, 2)
@@ -745,10 +755,16 @@ class MainWindow(QMainWindow):
     def _reasons_html(self, r: dict[str, Any]) -> str:
         # Easy mode: one plain-language paragraph + the recommended action — no
         # rule codes, points or per-rule bullets.
+        damaged = (
+            f"<p style='margin:0 0 10px 0; color:{style.ACCENT}; font-weight:600;'>"
+            f"{escape(MD5_MISMATCH_ADVICE)}</p>"
+            if md5_mismatch(r)
+            else ""
+        )
         if not self._advanced:
             explanation = plain_explanation(r) or "No anomaly detected."
             _icon, _label, action = verdict_plain(r.get("verdict", ""))
-            html = f"<p style='margin:0 0 10px 0;'>{explanation}</p>"
+            html = damaged + f"<p style='margin:0 0 10px 0;'>{explanation}</p>"
             if action:
                 html += (
                     f"<p style='margin:0; color:{style.ACCENT}; font-weight:600;'>→ {action}</p>"
@@ -763,7 +779,7 @@ class MainWindow(QMainWindow):
         # in this panel and had no way to see that one spectral reading was the
         # whole case. The bullets below list every rule that spoke; this line
         # says which ones carried the verdict, and whether they are independent.
-        parts = []
+        parts = [damaged] if damaged else []
         why = deciding_evidence(r)
         if why:
             parts.append(f"<p style='margin:0 0 10px 0;'><b>Why:</b> {escape(why)}</p>")
@@ -791,12 +807,16 @@ class MainWindow(QMainWindow):
             for r in self._results
             if r.get("hires_verdict") in ("UPSAMPLED", "PADDED_DEPTH", "UPSAMPLED_AND_PADDED")
         )
+        damaged = sum(1 for r in self._results if md5_mismatch(r))
         prefix = "Cancelled" if cancelled else "Done"
         self._target_label.setText(f"{prefix} — {n} file(s) analysed.")
-        self._summary_label.setText(
+        summary = (
             f"{n} analysed   ·   {fakes} fake   ·   {suspicious} suspicious   ·   "
             f"{fake_hires} fake hi-res"
         )
+        if damaged:
+            summary += f"   ·   {damaged} damaged (MD5)"
+        self._summary_label.setText(summary)
         self._export_btn.setEnabled(bool(self._results))
 
     # --------------------------------------------------------------- export

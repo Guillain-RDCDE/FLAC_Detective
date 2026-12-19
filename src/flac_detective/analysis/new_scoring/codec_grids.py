@@ -58,6 +58,7 @@ from scipy.fft import dct
 from scipy.signal import lfilter, resample_poly
 
 from .mdct import vorbis_window
+from .rowfilter import row_median
 
 Reader = Callable[[int, int], np.ndarray | None]
 
@@ -120,13 +121,24 @@ def mdct_magnitudes(blocks: np.ndarray, sample_rate: int, band: tuple[float, flo
 
 
 def local_median(spec: np.ndarray, size: int, every: int) -> np.ndarray:
-    """Running median of ``size`` bins, evaluated every ``every`` bins and held."""
-    half = size // 2
+    """Running median of ``size`` bins, evaluated every ``every`` bins and held.
+
+    The median at each centre is the one ``row_median`` computes there (same
+    edge padding, same rank ``size // 2``), so the full running median is
+    taken in one fast 1-D pass and sampled at the centres: identical values,
+    about twice as fast as gathering the windows and partitioning them. A
+    non-finite spectrum keeps the original gather-and-partition path, whose
+    ordering of NaN is the one this function has always had.
+    """
     width = spec.shape[1]
     centres = np.arange(0, width, every)
-    padded = np.pad(spec, ((0, 0), (half, half)), mode="edge")
-    windows = padded[:, centres[:, None] + np.arange(size)[None, :]]
-    med = np.partition(windows, half, axis=-1)[..., half]
+    if np.isfinite(spec).all():
+        med = row_median(spec, size)[:, centres]
+    else:
+        half = size // 2
+        padded = np.pad(spec, ((0, 0), (half, half)), mode="edge")
+        windows = padded[:, centres[:, None] + np.arange(size)[None, :]]
+        med = np.partition(windows, half, axis=-1)[..., half]
     index = np.minimum(np.round(np.arange(width) / every).astype(int), len(centres) - 1)
     held: np.ndarray = med[:, index]
     return held
@@ -247,6 +259,7 @@ def grid_ratio(
     n_triage: int = N_TRIAGE,
     n_candidates: int = N_CANDIDATES,
     loudest: bool = True,
+    n_fine: int = N_FINE,
 ) -> tuple[float, int]:
     """Peak-to-baseline hole ratio over residues modulo ``step``.
 
@@ -255,7 +268,8 @@ def grid_ratio(
     which is what a block-switching encoder needs. ``read(start, n)`` returns the
     analysis-domain samples [start, start + n); the triage uses ``read`` and the
     fine stage every reader in ``fine_readers`` (default: ``read``), keeping the
-    strongest. Returns ``(nan, -1)`` when the statistic cannot be measured.
+    strongest. ``n_fine`` is the number of positions the fine stage reads.
+    Returns ``(nan, -1)`` when the statistic cannot be measured.
     """
     geometry = _Geometry(window, sample_rate, step, n_total)
     if geometry.usable <= 0:
@@ -273,7 +287,7 @@ def grid_ratio(
 
     best = (float("nan"), -1)
     for rd in fine_readers or [read]:
-        fine = geometry.accumulate(rd, candidates + baseline, geometry.positions(N_FINE), FINE_REF)
+        fine = geometry.accumulate(rd, candidates + baseline, geometry.positions(n_fine), FINE_REF)
         ratio, residue = _fine_ratio(fine, candidates)
         if np.isfinite(ratio) and (not np.isfinite(best[0]) or ratio > best[0]):
             best = (ratio, residue)
@@ -380,4 +394,110 @@ def celt_ratio(mono: np.ndarray, sample_rate: int) -> tuple[float, int]:
         CELT_FRAME,
         n_triage=CELT_TRIAGE,
         n_candidates=CELT_CANDIDATES,
+    )
+
+
+# --- 2.7.0: AC-3 / E-AC-3 and WMA -------------------------------------------
+#
+# Two transform codecs that keep a fixed grid and that no reading above has the
+# geometry for. Both are read per channel, like Vorbis: AC-3 couples and
+# rematrixes its channels, so a zero in one channel is rarely a zero in the mix.
+#
+# AC-3 (Dolby Digital, ATSC A/52) and E-AC-3 code 256 new samples per block
+# through a 512-point MDCT with a Kaiser-Bessel-derived window (alpha 5). On
+# transients a block is coded as two 256-point transforms over the same 256
+# samples, so the 256-sample grid itself never moves. A frame is a ninth of a
+# Vorbis or AAC frame, so the fine stage reads 128 positions instead of 16 and
+# the triage the loudest 32 of 96: on 16 positions the genuine null read 1.6-1.9
+# on the development tracks, on 128 it reads 1.14-1.15 (development set,
+# ml/exchange/COMPETITOR_IDEAS_REGISTRATION_2026-12-18.md). The holes are the
+# same 40 dB holes as every other reading's.
+#
+# WMA (v2, as ffmpeg and Windows Media write it at 44.1 / 48 kHz) codes 2048
+# samples per frame through a 4096-point MDCT with a sine window.
+
+AC3_BLOCK = 512
+AC3_KBD_ALPHA = 5.0
+AC3_TRIAGE = 32
+AC3_CANDIDATES = 8
+AC3_FINE = 128
+WMA_BLOCK = 4096
+WMA_TRIAGE = 4
+WMA_CANDIDATES = 8
+# Neither codec writes above 48 kHz (AC-3: 32 / 44.1 / 48 kHz; WMA v2 the same
+# range), so a file above that rate went through a resampler after any such
+# encode, which moves the grid off every residue: there is nothing to read, and
+# what a reading finds there is the music. Found in calibration: an attested CD
+# track upsampled to 192 kHz read 1.91 on the AC-3 grid, a genuine 24/192
+# piano recording 1.49.
+CODEC_MAX_RATE = 48000
+
+
+def kbd_window(length: int, alpha: float) -> np.ndarray:
+    """Kaiser-Bessel-derived window: the square root of a normalised running Kaiser sum."""
+    half = length // 2
+    kaiser = np.kaiser(half + 1, np.pi * alpha)
+    rise = np.sqrt(np.cumsum(kaiser[:half]) / kaiser.sum())
+    window: np.ndarray = np.concatenate([rise, rise[::-1]]).astype(np.float32)
+    return window
+
+
+def sine_window(length: int) -> np.ndarray:
+    """The MDCT sine window over ``length`` samples."""
+    window: np.ndarray = np.sin(np.pi * (np.arange(length) + 0.5) / length).astype(np.float32)
+    return window
+
+
+def _channel_readers(audio: np.ndarray) -> list[Reader]:
+    """One reader per channel (left and right; one for mono), copying only what is read."""
+    data = audio if audio.ndim == 2 else audio[:, None]
+    channels = [data[:, 0]] if data.shape[1] == 1 else [data[:, 0], data[:, -1]]
+
+    def reader(channel: np.ndarray) -> Reader:
+        def read(start: int, n: int) -> np.ndarray:
+            return np.asarray(channel[start : start + n], dtype=np.float32)
+
+        return read
+
+    return [reader(c) for c in channels]
+
+
+def ac3_ratio(audio: np.ndarray, sample_rate: int) -> tuple[float, int]:
+    """AC-3 / E-AC-3 256-sample grid (KBD 512 window), read on the left and right channels.
+
+    ``(nan, -1)`` above ``CODEC_MAX_RATE``.
+    """
+    if sample_rate > CODEC_MAX_RATE:
+        return float("nan"), -1
+    readers = _channel_readers(audio)
+    return grid_ratio(
+        readers[0],
+        len(audio),
+        kbd_window(AC3_BLOCK, AC3_KBD_ALPHA),
+        sample_rate,
+        AC3_BLOCK // 2,
+        fine_readers=readers,
+        n_triage=AC3_TRIAGE,
+        n_candidates=AC3_CANDIDATES,
+        n_fine=AC3_FINE,
+    )
+
+
+def wma_ratio(audio: np.ndarray, sample_rate: int) -> tuple[float, int]:
+    """WMA 2048-sample grid (sine 4096 window), read on the left and right channels.
+
+    ``(nan, -1)`` above ``CODEC_MAX_RATE``.
+    """
+    if sample_rate > CODEC_MAX_RATE:
+        return float("nan"), -1
+    readers = _channel_readers(audio)
+    return grid_ratio(
+        readers[0],
+        len(audio),
+        sine_window(WMA_BLOCK),
+        sample_rate,
+        WMA_BLOCK // 2,
+        fine_readers=readers,
+        n_triage=WMA_TRIAGE,
+        n_candidates=WMA_CANDIDATES,
     )
