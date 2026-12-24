@@ -143,6 +143,13 @@ flac-detective /music --no-cache
 > never stored. `--no-cache` (or `FLAC_DETECTIVE_NO_CACHE=1`) analyses everything
 > again; the cache file is safe to delete at any time.
 
+> **Resuming an interrupted scan.** Ctrl-C saves the results already obtained in
+> `progress.json`, in the work directory, and the same command picks up from there.
+> Results are resumed under the same rule as the cache, so a file modified since, other
+> options (`--deep`, `--sample-duration`) or another version mean a new analysis, and
+> only the files of the folder you ask for are in the report. `--no-cache` does not
+> discard an interrupted scan; delete `progress.json` to start over.
+
 > **What a normal scan already does for AAC and Vorbis (since v1.20.0).** Before it clears a
 > file the quick rules found nothing on, a normal scan asks Rule 13, which reads the MDCT
 > grid AAC and Vorbis encoders leave behind. On a bench of 33 loud CD tracks it catches

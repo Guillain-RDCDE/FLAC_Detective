@@ -1,3 +1,31 @@
+## Unreleased — only what is still valid resumes
+
+No rule, bar or point moved: an uninterrupted scan gives the same rows as before,
+with and without `--deep`.
+
+### Fixed
+
+* **An interrupted scan resumed results that no longer applied.** `progress.json`
+  held a file as done on its path alone. A scan stopped and relaunched with
+  `--deep` kept its fast results; a file modified in between kept its old one; a
+  scan of another folder with the same `--work-dir` reported the first folder's
+  files too; and a folder given as a relative path, then as an absolute one,
+  listed its files twice. A result is now resumed under the rule of the result
+  cache, written once for both: same file (path, size, modification time), same
+  version, same options, and no error, partial read or repair. Anything else is
+  analysed again, including everything in a `progress.json` left by an earlier
+  version, which does not say how its results were obtained.
+* **Ctrl-C saves what was done.** The progress file was written every 50 files, so
+  an interruption lost up to 49 results, and a scan stopped before the 50th said
+  its progress was saved when no file existed. It is now written on the way out,
+  and replaced in one step, so an interrupted save leaves the previous one intact.
+  Only if the system refuses the replacement (Windows, the file being open
+  elsewhere) is it copied over instead. A scan stopped before its first result
+  leaves an earlier save alone, and the message says when nothing was saved.
+* **The result cache kept the old verdict of a file modified while it was being
+  analysed**, under the size and date of the new one. Such a result is no longer
+  stored.
+
 ## v2.7.0 (2026-12-19) — what the others read
 
 Another tool's comparison page listed what FLAC Detective did not read: Dolby

@@ -17,13 +17,22 @@ from ..analysis import FLACAnalyzer
 from ..analysis.diagnostic_tracker import get_tracker
 from ..analysis.progress import ProgressCallback, ProgressEvent, emit, install_queue_sink
 from ..config import analysis_config
-from ..result_cache import ResultCache
+from ..result_cache import ResultCache, file_identity, options_key
 from ..tracker import ProgressTracker
 from . import console as _console
 from .console import log_formatted_result
 from .discovery import add_non_flac_results
 
 logger = logging.getLogger(__name__)
+
+
+class ScanInterrupted(KeyboardInterrupt):
+    """Ctrl-C during the analysis, with where the progress was saved."""
+
+    def __init__(self, progress_file: Path | None):
+        """``progress_file`` is None when nothing was saved."""
+        super().__init__()
+        self.progress_file = progress_file
 
 
 @contextmanager
@@ -201,17 +210,19 @@ def analyze_batch(
         yield from _analyze_uncached(files, analyzer, workers, on_event, should_stop)
         return
     pending = []
+    before = {}  # what each file was ahead of its analysis
     for path in files:
         if should_stop is not None and should_stop():
             return
         cached = result_cache.get(path)
         if cached is None:
+            before[path] = file_identity(path)
             pending.append(path)
             continue
         emit("done", path, on_event)
         yield path, cached
     for path, result in _analyze_uncached(pending, analyzer, workers, on_event, should_stop):
-        result_cache.put(path, result)
+        result_cache.put(path, result, before[path])
         yield path, result
 
 
@@ -391,6 +402,9 @@ def run_analysis_loop(
 
     Returns:
         List of result dictionaries.
+
+    Raises:
+        ScanInterrupted: on Ctrl-C during the analysis, once the progress is saved.
     """
     effective_duration = (
         sample_duration if sample_duration is not None else analysis_config.SAMPLE_DURATION
@@ -398,10 +412,15 @@ def run_analysis_loop(
     analyzer = FLACAnalyzer(
         sample_duration=effective_duration, deep=deep, repair_in_place=repair_in_place
     )
-    tracker = ProgressTracker(progress_file=output_dir / "progress.json")
+    # repair_in_place is not among the options: a file it touches has a reading
+    # issue, and such a result is never resumed.
+    tracker = ProgressTracker(
+        progress_file=output_dir / "progress.json",
+        options=options_key(effective_duration, deep),
+    )
 
     # Filter already processed files
-    files_to_process = [f for f in all_flac_files if not tracker.is_processed(str(f))]
+    files_to_process = tracker.resume(all_flac_files)
 
     if not files_to_process:
         logger.info("All files have already been processed!")
@@ -424,6 +443,13 @@ def run_analysis_loop(
             process_flac_files(
                 files_to_process, tracker, analyzer, advanced, on_event, result_cache
             )
+        except KeyboardInterrupt as exc:
+            raise ScanInterrupted(tracker.progress_file if tracker.save() else None) from exc
+        except BaseException:
+            tracker.save()
+            raise
+        else:
+            tracker.save()
         finally:
             if result_cache is not None:
                 if result_cache.hits:
@@ -435,9 +461,6 @@ def run_analysis_loop(
                         len(files_to_process),
                     )
                 result_cache.close()
-
-        # Final save
-        tracker.save()
 
     # Add non-FLAC audio files to results
     add_non_flac_results(all_non_flac_files, tracker)

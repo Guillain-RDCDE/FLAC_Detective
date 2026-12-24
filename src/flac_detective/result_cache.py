@@ -11,7 +11,8 @@ answer is already known. This module keeps it.
 * the file: its absolute path, its size in bytes and its modification time to
   the nanosecond. A file rewritten in place gets a new modification time; one
   replaced by a different file of the same size, at the same path, in the same
-  nanosecond, is the case this cannot see, and ``--no-cache`` is the answer to it;
+  nanosecond, is the case this cannot see, and ``--no-cache`` is the answer to it.
+  Both are read before the analysis, and a file that changed during it is not kept;
 * the engine: a fingerprint of the package version, of every source file of the
   package and of the shipped model, and of the versions of the numeric
   libraries underneath (numpy, scipy, soundfile, libsndfile, torch, librosa) —
@@ -31,6 +32,10 @@ The cache lives in one SQLite file in the user's cache directory
 ``~/.cache`` elsewhere, or ``FLAC_DETECTIVE_CACHE_DIR``), is written only by the
 parent process — workers never touch it — and is safe to delete at any time.
 A cache that cannot be opened is no cache: the scan runs as it always did.
+
+The rule itself (:func:`file_identity`, :func:`engine_fingerprint`,
+:func:`options_key`, :func:`is_storable`) is written here once. An interrupted
+scan resumes by it too: see ``tracker.py``.
 """
 
 from __future__ import annotations
@@ -106,6 +111,28 @@ def engine_fingerprint() -> str:
     return _fingerprint
 
 
+def options_key(sample_duration: float, deep: bool) -> str:
+    """The options that change what is read, as one comparable string."""
+    return f"sample_duration={float(sample_duration)!r};deep={bool(deep)}"
+
+
+def file_identity(filepath: Path) -> tuple[str, int, int] | None:
+    """Resolved path, size and modification time (ns), or None if unreadable."""
+    try:
+        stat = filepath.stat()
+        return str(filepath.resolve()), stat.st_size, stat.st_mtime_ns
+    except OSError:
+        return None
+
+
+def as_asked(result: dict, filepath: Path) -> dict:
+    """``result`` under the path the caller asked for.
+
+    A result is found by its resolved path, which may be spelled otherwise.
+    """
+    return {**result, "filepath": str(filepath), "filename": Path(filepath).name}
+
+
 def _jsonable(value: Any) -> Any:
     """Plain Python for json: numpy scalars to their value, never to a string."""
     if isinstance(value, dict):
@@ -167,24 +194,15 @@ class ResultCache:
         """The user's cache for these options, or None if off or unavailable."""
         if os.environ.get(NO_CACHE_ENV, "").strip() not in ("", "0"):
             return None
-        options = f"sample_duration={float(sample_duration)!r};deep={bool(deep)}"
         try:
-            return cls(default_cache_dir() / CACHE_FILE_NAME, options)
+            return cls(default_cache_dir() / CACHE_FILE_NAME, options_key(sample_duration, deep))
         except (sqlite3.Error, OSError) as exc:
             logger.warning("Result cache unavailable (%s); every file will be analysed", exc)
             return None
 
-    @staticmethod
-    def _identity(filepath: Path) -> tuple[str, int, int] | None:
-        try:
-            stat = filepath.stat()
-        except OSError:
-            return None
-        return str(filepath.resolve()), stat.st_size, stat.st_mtime_ns
-
     def get(self, filepath: Path) -> dict | None:
         """The stored result for ``filepath`` if it is still valid, else None."""
-        ident = self._identity(Path(filepath))
+        ident = file_identity(Path(filepath))
         if ident is None:
             return None
         try:
@@ -204,19 +222,18 @@ class ResultCache:
             return None
         if not isinstance(loaded, dict):
             return None
-        result: dict = loaded
-        # The row was keyed on the resolved path; the caller gets the path it asked for.
-        result["filepath"] = str(filepath)
-        result["filename"] = Path(filepath).name
         self.hits += 1
-        return result
+        return as_asked(loaded, filepath)
 
-    def put(self, filepath: Path, result: dict) -> None:
-        """Store ``result`` for ``filepath`` when it is storable. Never raises."""
-        if not is_storable(result):
-            return
-        ident = self._identity(Path(filepath))
-        if ident is None:
+    def put(self, filepath: Path, result: dict, before: tuple[str, int, int] | None) -> None:
+        """Store ``result`` for ``filepath`` when it is storable. Never raises.
+
+        ``before`` is the :func:`file_identity` taken before the analysis. A file
+        that is no longer the same was modified while it was read: its result
+        belongs to neither version and is not stored.
+        """
+        ident = file_identity(Path(filepath))
+        if ident is None or ident != before or not is_storable(result):
             return
         try:
             payload = json.dumps(_jsonable(result), ensure_ascii=False, allow_nan=True)

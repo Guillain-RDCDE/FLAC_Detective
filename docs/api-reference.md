@@ -186,6 +186,21 @@ print(f"Processed {processed}/{total} files")
 tracker.cleanup()
 ```
 
+A saved result counts as processed only while the file is unchanged (size and
+modification time) and the version is the same. The tracker cannot see how your analyzer
+is set up: if you change its options between runs, tell it, and results saved under other
+options are not resumed. `tracker.resume(files)` returns the files left to analyse and
+drops the results of any file outside that list.
+
+```python
+from flac_detective.result_cache import options_key
+
+analyzer = FLACAnalyzer(sample_duration=30.0, deep=True)
+tracker = ProgressTracker(
+    progress_file=Path("progress.json"), options=options_key(sample_duration=30.0, deep=True)
+)
+```
+
 ### Parallel Processing
 
 ```python

@@ -1230,6 +1230,11 @@ is deleted on opening. Errors, partial reads and results met with a retry or a
 repair are never stored, and nothing is stored with `--repair-in-place`. Only the
 parent process writes. `--no-cache` or `FLAC_DETECTIVE_NO_CACHE=1` turns it off.
 
+**Within an interrupted scan.** `tracker.py` keeps the results of the running scan in
+`progress.json` and resumes them by the same rule, with the same functions
+(`file_identity`, `engine_fingerprint`, `options_key`, `is_storable`). A file is
+identified before its analysis, so one modified while the scan runs is read again.
+
 **Within one file.** `AudioCache` decodes each window once and every rule reads
 the same arrays; when a rule needs the whole file and the windows already cover
 it, the decode is not repeated. The Hann windows used by the spectral readings

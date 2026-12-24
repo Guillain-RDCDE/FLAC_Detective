@@ -47,7 +47,7 @@ def _cache(tmp_path, options="sample_duration=30.0;deep=False"):
 def test_an_unchanged_file_is_answered_from_the_cache(tmp_path, audio):
     cache = _cache(tmp_path)
     assert cache.get(audio) is None
-    cache.put(audio, _result(audio))
+    cache.put(audio, _result(audio), rc.file_identity(audio))
     got = cache.get(audio)
     assert got is not None and cache.hits == 1
     assert got["verdict"] == "AUTHENTIC"
@@ -62,19 +62,34 @@ def test_an_unchanged_file_is_answered_from_the_cache(tmp_path, audio):
 
 def test_a_changed_file_is_analysed_again(tmp_path, audio):
     cache = _cache(tmp_path)
-    cache.put(audio, _result(audio))
+    cache.put(audio, _result(audio), rc.file_identity(audio))
     stat = audio.stat()
     os.utime(audio, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
     assert cache.get(audio) is None
-    cache.put(audio, _result(audio))
+    cache.put(audio, _result(audio), rc.file_identity(audio))
     audio.write_bytes(audio.read_bytes() + b"!")
     assert cache.get(audio) is None
     cache.close()
 
 
+def test_a_file_modified_during_its_analysis_is_not_stored(tmp_path, audio):
+    """Its old verdict must not be kept under what the file has become."""
+
+    class Slow:
+        def analyze_file(self, path, on_progress=None):
+            result = _result(path)
+            path.write_bytes(b"rewritten while it was read")
+            return result
+
+    cache = _cache(tmp_path)
+    assert len(list(analyze_batch([audio], Slow(), 1, result_cache=cache))) == 1
+    assert cache.get(audio) is None and cache.stored == 0
+    cache.close()
+
+
 def test_other_options_are_other_answers(tmp_path, audio):
     shallow = _cache(tmp_path)
-    shallow.put(audio, _result(audio))
+    shallow.put(audio, _result(audio), rc.file_identity(audio))
     deep = _cache(tmp_path, "sample_duration=30.0;deep=True")
     assert deep.get(audio) is None
     assert shallow.get(audio) is not None
@@ -84,10 +99,10 @@ def test_other_options_are_other_answers(tmp_path, audio):
 
 def test_two_scans_can_share_the_file(tmp_path, audio):
     first = _cache(tmp_path)
-    first.put(audio, _result(audio))
+    first.put(audio, _result(audio), rc.file_identity(audio))
     second = _cache(tmp_path)  # opened while the first is still open
     assert second.get(audio) is not None
-    second.put(audio, _result(audio, score=13))
+    second.put(audio, _result(audio, score=13), rc.file_identity(audio))
     assert first.get(audio)["score"] == 13
     first.close()
     second.close()
@@ -95,7 +110,7 @@ def test_two_scans_can_share_the_file(tmp_path, audio):
 
 def test_another_engine_drops_every_row(tmp_path, audio, monkeypatch):
     cache = _cache(tmp_path)
-    cache.put(audio, _result(audio))
+    cache.put(audio, _result(audio), rc.file_identity(audio))
     cache.close()
     monkeypatch.setattr(rc, "_fingerprint", "another-engine")
     other = _cache(tmp_path)
@@ -116,7 +131,7 @@ def test_another_engine_drops_every_row(tmp_path, audio, monkeypatch):
 )
 def test_what_describes_the_drive_is_never_kept(tmp_path, audio, extra):
     cache = _cache(tmp_path)
-    cache.put(audio, _result(audio, **extra))
+    cache.put(audio, _result(audio, **extra), rc.file_identity(audio))
     assert cache.get(audio) is None
     cache.close()
 

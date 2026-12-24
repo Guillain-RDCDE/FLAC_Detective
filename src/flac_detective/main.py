@@ -11,7 +11,6 @@ them from here).
 
 import logging
 import sys
-from pathlib import Path
 
 from .__version__ import __version__
 from .analysis.diagnostic_tracker import reset_tracker
@@ -80,15 +79,9 @@ __all__ = [
     "setup_logging",
 ]
 
-# Work directory chosen by main() — read by the KeyboardInterrupt handler so the
-# "progress saved in …" message names the real location (see resolve_work_dir).
-_WORK_DIR: Path | None = None
-
 
 def _run() -> None:
     """The scan, start to finish: arguments, discovery, analysis, report."""
-    global _WORK_DIR
-
     # Before ANY output: see cli.console.make_streams_utf8_safe.
     _console.make_streams_utf8_safe()
     # Fix Windows console encoding for UTF-8 support (standard approach). Once,
@@ -152,7 +145,6 @@ def _run() -> None:
     # --work-dir if given, else the scan directory, else (read-only scan dir) the
     # current directory. See resolve_work_dir().
     output_dir, work_dir_notes = resolve_work_dir(args.paths, args.work_dir)
-    _WORK_DIR = output_dir
 
     log_file = setup_logging(output_dir)
     logger.info(f"Work directory (progress/report/log): {output_dir}")
@@ -205,11 +197,14 @@ def main():
     """
     try:
         _run()
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as exc:
         print(f"\n\n{colorize('Interrupted by user', Colors.YELLOW)}")
-        where = _WORK_DIR / "progress.json" if _WORK_DIR is not None else "progress.json"
-        print(f"Progress is saved in {where}")
-        print("Relaunch script to resume analysis")
+        where = exc.progress_file if isinstance(exc, _pool.ScanInterrupted) else None
+        if where is None:
+            print("No new progress was saved")
+        else:
+            print(f"Progress is saved in {where}")
+            print("Relaunch script to resume analysis")
         sys.exit(0)
     except Exception as e:
         logger.error(f"Fatal error: {e}", exc_info=True)
