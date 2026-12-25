@@ -10,6 +10,8 @@ from typing import cast
 import numpy as np
 from scipy import signal
 
+from ..mono import shared_mono
+
 logger = logging.getLogger(__name__)
 
 
@@ -128,7 +130,7 @@ def detect_transients(audio_data: np.ndarray, sample_rate: int) -> tuple[int, fl
         Tuple of (num_clicks, clicks_per_minute)
     """
     # Convert to mono if stereo
-    audio_mono = np.mean(audio_data, axis=1) if audio_data.ndim > 1 else audio_data
+    audio_mono = shared_mono(audio_data) if audio_data.ndim > 1 else audio_data
 
     # Calculate duration
     duration_sec = len(audio_mono) / sample_rate

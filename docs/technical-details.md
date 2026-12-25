@@ -1244,6 +1244,15 @@ readings is computed row by row instead of through a 2-D filter
 process runs its numeric libraries on one thread, so four workers do not fight
 over four cores sixteen ways.
 
+Since 2.8.0 the same readings take about half the time, and are still the same
+numbers bit for bit (`tests/test_exact_fast_paths.py`). The codec grids keep one
+median in every four or eight bins: only those are computed, by sorting networks
+applied to every frame at once. The frames of the MDCT and codec-grid readings
+are views of the signal instead of gathered copies. The mono mix is made once
+and shared by the rules that read it. And when the whole file is already decoded,
+the quality scan, the FLAC-size measurement and Rule 11 read that decode instead
+of the file a second time.
+
 ### 2. Sample Duration
 
 Default: 30 seconds per window, three windows per file (one on files of 90 s

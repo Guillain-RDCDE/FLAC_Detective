@@ -15,6 +15,7 @@ import soundfile as sf
 from scipy.fft import rfft, rfftfreq, set_workers
 
 from ...analysis.window_cache import get_hanning_window
+from ..mono import mono_mix, shared_mono
 from .silence_utils import (
     calculate_autocorrelation,
     calculate_energy_db,
@@ -41,7 +42,7 @@ def detect_silences(
         List of (start_index, end_index) tuples for silent segments
     """
     # Convert to mono if stereo
-    audio_mono = np.mean(audio_data, axis=1) if len(audio_data.shape) > 1 else audio_data
+    audio_mono = shared_mono(audio_data) if len(audio_data.shape) > 1 else audio_data
 
     # Calculate amplitude (absolute value)
     amplitude = np.abs(audio_mono)
@@ -182,14 +183,14 @@ def analyze_silence_ratio(
 
         # Flatten to mono if needed for FFT
         if len(music_segment.shape) > 1:
-            music_segment = np.mean(music_segment, axis=1)
+            music_segment = mono_mix(music_segment)
 
         # 2.2 Silence segments
         silence_audio_list = []
         for start, end in silences:
             segment = data[start:end]
             if len(segment.shape) > 1:
-                segment = np.mean(segment, axis=1)
+                segment = mono_mix(segment)
             silence_audio_list.append(segment)
 
         if not silence_audio_list:
@@ -239,7 +240,7 @@ def detect_vinyl_noise(
     details = {"energy_db": -100.0, "autocorr": 0.0, "temporal_variance": 0.0, "is_vinyl": False}
 
     # Convert to mono if stereo
-    audio_mono = np.mean(audio_data, axis=1) if audio_data.ndim > 1 else audio_data
+    audio_mono = shared_mono(audio_data) if audio_data.ndim > 1 else audio_data
 
     # Filter band above cutoff
     noise_band = filter_band(audio_mono, sample_rate, cutoff_freq)

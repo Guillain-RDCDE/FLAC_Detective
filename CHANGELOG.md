@@ -1,7 +1,29 @@
-## Unreleased — only what is still valid resumes
+## v2.8.0 (2026-12-25) — the same numbers, sooner
 
-No rule, bar or point moved: an uninterrupted scan gives the same rows as before,
-with and without `--deep`.
+An analysis takes about half the time, and an interrupted scan resumes only the
+results that still apply. No rule, bar or point moved: an uninterrupted scan
+gives the same rows as before, with and without `--deep`, with and without the
+CNN.
+
+### Changed
+
+* **About twice as fast, with the same results.** Every faster path computes the
+  numbers of the one it replaced, bit for bit; nothing was approximated. The
+  codec grids of Rule 13 keep one median in every four or eight bins, and only
+  those are computed now, by sorting networks applied to every frame at once.
+  The frames of the MDCT and codec-grid readings are views of the signal
+  instead of gathered copies. Rule 17's coherence gathers each subband once for
+  all its shifts. The mono mix is made once and shared by the rules that read
+  it. When the whole file is already decoded, the quality scan, the FLAC-size
+  measurement and Rule 11 read that decode instead of the file again. The band
+  readings of the spectrum find their bins by bisection. Read one at a time on
+  an idle machine, the files of the timing set take 49 % less time than with
+  2.7.0 (median 0.77 s a file, against 1.57 s).
+* **How it was checked.** The complete result of every file of the reference
+  corpus (verdict, score, reasons, every measured field) and the engine's debug
+  log were compared before and after: identical with the CNN, identical without
+  it, identical with `--deep`. `tests/test_exact_fast_paths.py` pins each fast
+  path against the slow one.
 
 ### Fixed
 

@@ -52,6 +52,7 @@ import logging
 from collections.abc import Sequence
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from .rowfilter import row_median
 
@@ -172,7 +173,7 @@ def alignment_curve(
     # contiguous run: one loud chorus should not decide the verdict.
     stride = max(HOP, (usable // max(1, n_frames)) // HOP * HOP)
 
-    tap = np.arange(WINDOW_LEN)
+    frames = sliding_window_view(np.asarray(x), WINDOW_LEN)
     thr = 10 ** (-depth_db / 20.0)
     hole_count = np.zeros(offs.size, dtype=np.float64)
     used = np.zeros(offs.size, dtype=np.float64)
@@ -181,12 +182,15 @@ def alignment_curve(
         starts = offs + frame * stride
         if int(starts.max()) + WINDOW_LEN > len(x):
             break
-        blocks = x[starts[:, None] + tap[None, :]] * window[None, :]
+        # Whole rows from a sliding view: the samples indexing would gather.
+        blocks = frames[starts] * window[None, :]
         spec = np.abs(blocks @ basis)
         ref = row_median(spec, ref_size)
         # Near-silent frames carry no information and would read as all-holes.
         energetic = ref.mean(axis=1) > 1e-7
-        hole_count += np.where(energetic, (spec < ref * thr).mean(axis=1), 0.0)
+        # Holes counted over the number of bins: the mean of the booleans.
+        holes = np.count_nonzero(spec < ref * thr, axis=1) / spec.shape[1]
+        hole_count += np.where(energetic, holes, 0.0)
         used += energetic
 
     with np.errstate(invalid="ignore", divide="ignore"):

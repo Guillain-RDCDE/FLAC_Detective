@@ -495,13 +495,17 @@ def _release_audio(context: ScoringContext) -> None:
 
     The buffer is the largest allocation of the run; releasing it eagerly (and
     collecting) avoided bad_alloc in long loops. With a shared AudioCache the
-    cache still holds its own copy until the analyzer clears it.
+    cache still holds its own copy until the analyzer clears it, so there is
+    nothing a collection could free: it is skipped. It walked every object of
+    the process (85 ms a file once PyTorch is loaded) and, measured over whole
+    analyses, found nothing to collect.
     """
     if context.audio_data is not None:
         logger.debug("OPTIMIZATION: Releasing audio buffer memory")
         context.audio_data = None
         context.loaded_sample_rate = None
-        gc.collect()
+        if context.cache is None:
+            gc.collect()
 
 
 def _apply_scoring_rules(context: ScoringContext, deep: bool = False) -> tuple[int, list[str]]:

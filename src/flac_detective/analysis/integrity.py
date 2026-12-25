@@ -47,6 +47,8 @@ NOT_CHECKED = "not_checked"
 
 _CHUNK_FRAMES = 1 << 18
 _BYTES_PER_SAMPLE = {8: 1, 16: 2, 24: 3}
+# Little-endian integer of the same width, where NumPy has one.
+_NARROW = {1: "<i1", 2: "<i2"}
 
 
 def _pcm_bytes(chunk: np.ndarray, bits: int) -> bytes:
@@ -55,6 +57,10 @@ def _pcm_bytes(chunk: np.ndarray, bits: int) -> bytes:
     width = _BYTES_PER_SAMPLE[bits]
     if width == 4:  # pragma: no cover - not in _BYTES_PER_SAMPLE
         return ints.tobytes()
+    if width in _NARROW:
+        # The low bytes of each int32 are the same integer narrowed: one
+        # contiguous copy instead of a byte-by-byte one.
+        return ints.astype(_NARROW[width]).tobytes()
     # Keep the low `width` bytes of each little-endian int32: sign included,
     # since two's complement truncates to two's complement.
     as_bytes = ints.reshape(-1, 1).view(np.uint8)[:, :width]

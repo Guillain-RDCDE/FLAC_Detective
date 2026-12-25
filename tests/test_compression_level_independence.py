@@ -149,6 +149,8 @@ def test_the_fixture_would_catch_a_file_size_ruler(levels, monkeypatch):
     levels 5 and 8. If this test ever passes vacuously the fixture has drifted
     out of Rule 1's cell and the two tests above are no longer testing anything.
     """
-    monkeypatch.setattr(analyzer_module, "flac_equivalent_size", lambda path: path.stat().st_size)
+    monkeypatch.setattr(
+        analyzer_module, "flac_equivalent_size", lambda path, decoded=None: path.stat().st_size
+    )
     seen = _verdicts(_analyse_all(levels))
     assert len(set(seen.values())) > 1, f"le fixture ne discrimine plus: {seen}"

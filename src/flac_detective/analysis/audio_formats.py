@@ -19,7 +19,9 @@ import logging
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +211,38 @@ _FLAC_16_BIT = {"PCM_S8", "PCM_U8", "PCM_16"}
 _ENCODE_BLOCK = 1 << 20
 
 
-def flac_equivalent_size(path: Path) -> int | None:
+# Integer sample formats: their float64 decode is each sample divided by a
+# power of two, so the integers libsndfile would read back are recovered exactly.
+_INTEGER_PCM = {"PCM_S8", "PCM_U8", "PCM_16", "PCM_24", "PCM_32"}
+
+
+def _blocks_to_encode(src: Any, dtype: str, decoded: Any | None) -> Iterator[Any]:
+    """The integer blocks to re-encode: read from ``src``, or rebuilt from its decode.
+
+    ``decoded`` is used only when it is the whole file as float64 and the file
+    stores integers: multiplying by the full scale then gives back the very
+    integers a read at ``dtype`` returns, without decoding the file again.
+    """
+    import numpy as np
+
+    if (
+        isinstance(decoded, np.ndarray)
+        and decoded.dtype == np.float64
+        and decoded.shape == (src.frames, src.channels)
+        and src.subtype in _INTEGER_PCM
+    ):
+        scale = 32768.0 if dtype == "int16" else 2147483648.0
+        for start in range(0, len(decoded), _ENCODE_BLOCK):
+            yield (decoded[start : start + _ENCODE_BLOCK] * scale).astype(dtype)
+        return
+    while True:
+        block = src.read(_ENCODE_BLOCK, dtype=dtype, always_2d=True)
+        if len(block) == 0:
+            return
+        yield block
+
+
+def flac_equivalent_size(path: Path, decoded: Any | None = None) -> int | None:
     """Size in bytes of ``path``'s audio re-encoded as FLAC, or None on failure.
 
     Rule 1 reads a compression ratio as evidence: audio that squeezes down to
@@ -233,6 +266,11 @@ def flac_equivalent_size(path: Path) -> int | None:
     Sizing every container the same way makes the number exactly reproducible, so
     Rule 1's sharp edges become legitimate again rather than an accident of
     packaging. The cost is a re-encode per file, paid on every analysis.
+
+    ``decoded`` is the file's complete decode ``(frames, channels)`` when the
+    caller already holds it: the encoder is then fed from it (see
+    ``_blocks_to_encode``) and the file is not decoded a second time. The
+    samples encoded are the same, so the size is.
     """
     try:
         import soundfile as sf  # local: keeps the cold-start import cost off this module
@@ -260,10 +298,7 @@ def flac_equivalent_size(path: Path) -> int | None:
                 format="FLAC",
                 subtype=subtype,
             ) as dst:
-                while True:
-                    block = src.read(_ENCODE_BLOCK, dtype=dtype, always_2d=True)
-                    if len(block) == 0:
-                        break
+                for block in _blocks_to_encode(src, dtype, decoded):
                     dst.write(block)
 
         size = tmp.stat().st_size

@@ -6,13 +6,14 @@ a strategy pattern for different quality detectors.
 
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import soundfile as sf
 
+from .mono import mono_mix
 from .new_scoring.audio_loader import is_temporary_decoder_error, sf_blocks
 from .progress import SCAN_REPORTS_PER_FILE
 
@@ -23,12 +24,56 @@ def _ignore_substage(_detail: str) -> None:
     """The default progress reporter: nobody is listening, so do nothing."""
 
 
+# Frames per block of the quality scan: ``sf_blocks``'s own default, so the
+# blocks cut from a decode in memory are the ones the file is read in.
+_SCAN_BLOCK = 16384
+
+
+def _decoded_blocks(decoded: np.ndarray) -> Iterator[np.ndarray]:
+    """The blocks ``sf_blocks(path, dtype="float32")`` yields, cut from the decode.
+
+    Same frames per block, same order, same dtype, C-contiguous, and one
+    dimension for a mono file, as libsndfile returns it.
+    """
+    frames = decoded[:, 0] if decoded.shape[1] == 1 else decoded
+    for start in range(0, len(frames), _SCAN_BLOCK):
+        yield frames[start : start + _SCAN_BLOCK].astype(np.float32)
+
+
+def _silence_bounds(
+    decoded: np.ndarray, silence: "SilenceDetector", threshold: float
+) -> tuple[Any, Any]:
+    """First and last non-silent frame of a decode in memory, or ``(None, None)``.
+
+    What ``SilenceDetector.scan_chunk`` accumulates over every block, read
+    from the two ends: forward to the first block holding a frame over the
+    threshold, then backward to the last one.
+    """
+    frames = decoded[:, 0] if decoded.shape[1] == 1 else decoded
+    first = None
+    for start in range(0, len(frames), _SCAN_BLOCK):
+        chunk = frames[start : start + _SCAN_BLOCK].astype(np.float32)
+        first, _ = silence.scan_chunk(chunk, start, threshold, None, None)
+        if first is not None:
+            break
+    if first is None:
+        return None, None
+    last = None
+    for start in range((len(frames) - 1) // _SCAN_BLOCK * _SCAN_BLOCK, -1, -_SCAN_BLOCK):
+        chunk = frames[start : start + _SCAN_BLOCK].astype(np.float32)
+        _, last = silence.scan_chunk(chunk, start, threshold, None, None)
+        if last is not None:
+            break
+    return first, last
+
+
 def scan_quality_in_one_pass(
     filepath: Path,
     clipping: "ClippingDetector",
     dc_offset: "DCOffsetDetector",
     silence: "SilenceDetector",
     on_scan: Callable[[int, int], None] | None = None,
+    decoded: np.ndarray | None = None,
 ) -> dict[str, dict[str, Any]] | None:
     """Clipping, DC offset and silence from ONE traversal of the file.
 
@@ -44,17 +89,26 @@ def scan_quality_in_one_pass(
     sequence. Nothing is reassociated or re-derived, and each result dict is
     built by the detector that owns it, from the methods ``detect`` itself uses.
 
-    This is also why the audio already sitting in ``AudioCache`` is NOT used
-    here: an in-memory pass would average per-channel means where this path
-    takes one sum over one total, which is the same number in algebra and not
-    in floating point. That would be a change of result wearing the clothes of
-    an optimisation.
+    The audio already sitting in ``AudioCache`` was long NOT used here: the
+    obvious in-memory pass averages per-channel means where this path takes one
+    sum over one total, which is the same number in algebra and not in floating
+    point. ``decoded`` is that audio, used the other way round: cut into the
+    blocks the file would have been read in, each converted to the dtype it
+    would have been read at, and put through the same expressions in the same
+    order (``_decoded_blocks``). The decode is the same decode; reading the
+    file a second time only produced the same blocks again. The silence bounds
+    are the first and the last frame over the threshold, a test each frame
+    passes or fails on its own, so they are looked for from both ends instead
+    of in every block.
 
     Args:
         filepath: The file to read.
         clipping: Detector owning the clipping arithmetic.
         dc_offset: Detector owning the DC arithmetic.
         silence: Detector owning the silence bounds.
+        decoded: The complete decode of ``filepath`` as ``(frames, channels)``,
+            if the caller already holds it. Ignored unless its shape is the
+            one the file's header announces.
         on_scan: Called with ``(frames_done, frames_total)`` as the traversal
             advances. This scan is the longest single step of an analysis, and
             it is indivisible, so a position inside it is the only honest thing
@@ -93,16 +147,31 @@ def scan_quality_in_one_pass(
         report_every = max(1, total_frames // SCAN_REPORTS_PER_FILE) if on_scan else 0
         next_report = report_every
 
-        for chunk in sf_blocks(str(filepath), dtype="float32"):
-            clipped_samples += int(np.sum(np.abs(chunk) >= clip_threshold))
-            sum_of_samples += float(np.sum(chunk))
-            first_non_silent_frame, last_non_silent_frame = silence.scan_chunk(
-                chunk,
-                current_frame,
-                silence_threshold,
-                first_non_silent_frame,
-                last_non_silent_frame,
+        in_memory = (
+            decoded is not None
+            and decoded.ndim == 2
+            and decoded.shape == (total_frames, info.channels)
+        )
+        if in_memory and decoded is not None:
+            blocks = _decoded_blocks(decoded)
+            first_non_silent_frame, last_non_silent_frame = _silence_bounds(
+                decoded, silence, silence_threshold
             )
+        else:
+            blocks = sf_blocks(str(filepath), dtype="float32")
+        for chunk in blocks:
+            # A count of the samples at or over the threshold; the sum of the
+            # booleans, without the pass that adds them up as integers.
+            clipped_samples += int(np.count_nonzero(np.abs(chunk) >= clip_threshold))
+            sum_of_samples += float(np.sum(chunk))
+            if not in_memory:
+                first_non_silent_frame, last_non_silent_frame = silence.scan_chunk(
+                    chunk,
+                    current_frame,
+                    silence_threshold,
+                    first_non_silent_frame,
+                    last_non_silent_frame,
+                )
             current_frame += len(chunk)
 
             if on_scan is not None and current_frame >= next_report:
@@ -478,7 +547,7 @@ class SilenceDetector(QualityDetector):
         block exactly the same way.
         """
         # Convert to mono for silence detection
-        mono_chunk = np.mean(np.abs(chunk), axis=1) if chunk.ndim > 1 else np.abs(chunk)
+        mono_chunk = mono_mix(np.abs(chunk)) if chunk.ndim > 1 else np.abs(chunk)
 
         non_silent_indices = np.where(mono_chunk > threshold)[0]
 
@@ -937,7 +1006,12 @@ class AudioQualityAnalyzer:
                 note(_step)
 
             scanned = scan_quality_in_one_pass(
-                filepath, self.clipping, self.dc_offset, self.silence, on_scan=on_scan
+                filepath,
+                self.clipping,
+                self.dc_offset,
+                self.silence,
+                on_scan=on_scan,
+                decoded=_complete_decode(cache),
             )
 
             if scanned is not None:
@@ -1087,6 +1161,13 @@ class AudioQualityAnalyzer:
             results["corruption"] = {"is_corrupted": True, "error": error_msg}
 
         return results
+
+
+def _complete_decode(cache: Any) -> np.ndarray | None:
+    """The whole file as the cache decoded it, or None if it holds no complete decode."""
+    loaded = getattr(cache, "complete_audio_if_loaded", None)
+    held = loaded() if callable(loaded) else None
+    return None if held is None else held[0]
 
 
 # ============================================================================

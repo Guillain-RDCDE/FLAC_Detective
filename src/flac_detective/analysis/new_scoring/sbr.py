@@ -107,8 +107,6 @@ def _coherence_at(mono: np.ndarray, sample_rate: int) -> tuple[float, int]:
     index = frames[:, None] * STFT_HOP + np.arange(STFT_SIZE)[None, :]
     spec = np.fft.rfft(x[index] * window[None, :], axis=1)[:, :QMF_BANDS].astype(np.complex64)
     spec = spec.reshape(len(starts), SEGMENT_FRAMES, QMF_BANDS)
-    alternate = np.where(np.arange(SEGMENT_FRAMES) % 2 == 0, 1.0, -1.0).astype(np.float32)
-    alternate = alternate[None, :, None]
     energy = np.sum(np.abs(spec) ** 2, axis=1)
     strongest = np.max(energy, axis=1, keepdims=True)
 
@@ -119,16 +117,27 @@ def _coherence_at(mono: np.ndarray, sample_rate: int) -> tuple[float, int]:
         return float("nan"), -1
     if not np.any(energy[:, k_lo:k_hi] > strongest * 10 ** (LIVE_FLOOR_DB / 10)):
         return float("nan"), -1
+    # One subband after the other in memory, each as (segment, frame): the
+    # layout the subbands of a shift were gathered in, so every sum below adds
+    # the same frames in the same order as when each shift gathered its own.
+    by_band = np.ascontiguousarray(spec.transpose(2, 0, 1))
+    # The energy of a subband does not depend on the shift it is paired at, and
+    # the alternating sign of an odd shift changes no magnitude: the two
+    # energies of every shift are rows of this one.
+    band_energy = np.sum(np.abs(by_band) ** 2, axis=2)
     best = (float("nan"), -1)
     for shift in range(*SHIFT_RANGE):
-        ks = np.arange(max(k_lo, shift + 2), k_hi)
-        if ks.size == 0:
+        first = max(k_lo, shift + 2)
+        if first >= k_hi:
             continue
-        high = spec[:, :, ks]
-        low = spec[:, :, ks - shift] * (alternate if shift % 2 else 1.0)
-        e_high = np.sum(np.abs(high) ** 2, axis=1)
-        e_low = np.sum(np.abs(low) ** 2, axis=1)
-        coherence = np.abs(np.sum(high * np.conj(low), axis=1)) / (np.sqrt(e_high * e_low) + 1e-20)
+        # The sign of an odd shift goes on the products instead of the low
+        # band: the same negation, of the same numbers.
+        products = by_band[first:k_hi] * np.conj(by_band[first - shift : k_hi - shift])
+        if shift % 2:
+            np.negative(products[:, :, 1::2], out=products[:, :, 1::2])
+        e_high = band_energy[first:k_hi]
+        e_low = band_energy[first - shift : k_hi - shift]
+        coherence = np.abs(np.sum(products, axis=2)) / (np.sqrt(e_high * e_low) + 1e-20)
         live = e_high > MIN_ENERGY
         if not live.any():
             continue

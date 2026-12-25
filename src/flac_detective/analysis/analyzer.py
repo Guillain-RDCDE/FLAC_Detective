@@ -145,6 +145,17 @@ def _stage_local_copy(filepath: Path) -> tuple[Path, bool]:
     return temp_path, False
 
 
+def _flac_size(temp_path: Path, cache: AudioCache) -> int | None:
+    """``flac_equivalent_size`` of the local copy, fed from the decode the cache holds.
+
+    Without a complete decode in the cache the file is read, as it always was.
+    """
+    loaded = cache.complete_audio_if_loaded()
+    if loaded is None:
+        return flac_equivalent_size(temp_path)
+    return flac_equivalent_size(temp_path, loaded[0])
+
+
 def _read_source_metadata(filepath: Path, temp_path: Path, decoded_from_source: bool) -> dict:
     """Read the tags and stream properties of the file under analysis.
 
@@ -404,7 +415,7 @@ class FLACAnalyzer:
                 energy_ratio,
                 cache=cache,
                 source_path=filepath,
-                measure_compressed_size=partial(flac_equivalent_size, temp_path),
+                measure_compressed_size=partial(_flac_size, temp_path, cache),
                 deep=self.deep,
                 residual_floor_db=residual_floor_db,
                 edge_step_db=edge_step_db,

@@ -47,6 +47,7 @@ import logging
 
 import numpy as np
 
+from ...mono import shared_mono
 from ..temporal import temporal_seam
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,7 @@ def apply_rule_14_temporal_seam(
         return 0, [], details
 
     try:
-        mono = audio_data if audio_data.ndim == 1 else np.mean(audio_data, axis=1)
+        mono = audio_data if audio_data.ndim == 1 else shared_mono(audio_data)
         score, where = temporal_seam(np.ascontiguousarray(mono, dtype=np.float32), int(sample_rate))
     except Exception as exc:
         logger.warning("RULE 14: temporal seam failed: %s", exc)

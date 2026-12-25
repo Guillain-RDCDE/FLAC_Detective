@@ -54,11 +54,12 @@ from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from scipy.fft import dct
 from scipy.signal import lfilter, resample_poly
 
 from .mdct import vorbis_window
-from .rowfilter import row_median
+from .rowfilter import sampled_row_median
 
 Reader = Callable[[int, int], np.ndarray | None]
 
@@ -113,10 +114,15 @@ def mdct_magnitudes(blocks: np.ndarray, sample_rate: int, band: tuple[float, flo
     n = length // 2
     h = n // 2
     a, b, c, d = blocks[:, :h], blocks[:, h:n], blocks[:, n : n + h], blocks[:, n + h :]
-    folded = np.concatenate([-c[:, ::-1] - d, a - b[:, ::-1]], axis=1).astype(np.float64)
+    # The two halves of the fold are subtracted at the blocks' own precision and
+    # stored as float64, as when they were joined first and converted after.
+    folded = np.empty((blocks.shape[0], 2 * h), dtype=np.float64)
+    np.subtract(np.negative(c[:, ::-1]), d, out=folded[:, :h])
+    np.subtract(a, b[:, ::-1], out=folded[:, h:])
     lo = max(1, int(band[0] / (sample_rate / 2) * n))
     hi = min(n, int(band[1] / (sample_rate / 2) * n))
-    spectrum: np.ndarray = np.abs(dct(folded, type=4, axis=1)[:, lo:hi] / 2)
+    spectrum: np.ndarray = dct(folded, type=4, axis=1, overwrite_x=True)[:, lo:hi] / 2
+    np.abs(spectrum, out=spectrum)
     return spectrum
 
 
@@ -124,16 +130,15 @@ def local_median(spec: np.ndarray, size: int, every: int) -> np.ndarray:
     """Running median of ``size`` bins, evaluated every ``every`` bins and held.
 
     The median at each centre is the one ``row_median`` computes there (same
-    edge padding, same rank ``size // 2``), so the full running median is
-    taken in one fast 1-D pass and sampled at the centres: identical values,
-    about twice as fast as gathering the windows and partitioning them. A
-    non-finite spectrum keeps the original gather-and-partition path, whose
-    ordering of NaN is the one this function has always had.
+    edge padding, same rank ``size // 2``), and only the centres are computed
+    (``rowfilter.sampled_row_median``): identical values. A non-finite
+    spectrum keeps the original gather-and-partition path, whose ordering of
+    NaN is the one this function has always had.
     """
     width = spec.shape[1]
     centres = np.arange(0, width, every)
     if np.isfinite(spec).all():
-        med = row_median(spec, size)[:, centres]
+        med = sampled_row_median(spec, size, every)
     else:
         half = size // 2
         padded = np.pad(spec, ((0, 0), (half, half)), mode="edge")
@@ -152,13 +157,21 @@ def hole_fractions(
     ref_size: int,
 ) -> np.ndarray | None:
     """Fraction of holes in the frame starting at each offset of ``segment``."""
-    length = len(window)
-    blocks = segment[offsets[:, None] + np.arange(length)[None, :]] * window[None, :]
+    # Whole rows taken from a sliding view: the same samples as indexing every
+    # one of them, copied a row at a time.
+    blocks = sliding_window_view(segment, len(window))[offsets]
+    if np.result_type(blocks.dtype, window.dtype) == blocks.dtype:
+        blocks *= window[None, :]  # the rows are a copy: windowed where they are
+    else:
+        blocks = blocks * window[None, :]
     spec = mdct_magnitudes(blocks, sample_rate, ANALYSIS_BAND_HZ)
     ref = local_median(spec, ref_size, 8 if ref_size >= 17 else 4)
     if float(ref.mean()) <= 1e-7:
         return None
-    fractions: np.ndarray = (spec < ref * 10 ** (-HOLE_DEPTH_DB / 20)).mean(axis=1)
+    # A count of holes over the number of bins: the mean of the booleans.
+    np.multiply(ref, 10 ** (-HOLE_DEPTH_DB / 20), out=ref)
+    holes = np.count_nonzero(spec < ref, axis=1)
+    fractions: np.ndarray = holes / spec.shape[1]
     return fractions
 
 

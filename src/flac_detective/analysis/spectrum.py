@@ -11,6 +11,7 @@ import soundfile as sf
 from scipy.fft import rfft, rfftfreq, set_workers
 
 from ..config import spectral_config
+from .mono import mono_mix
 from .window_cache import get_hann_window
 
 if TYPE_CHECKING:
@@ -50,6 +51,22 @@ def _reference_band(samplerate: int) -> tuple[int, int, int]:
     )
 
 
+def _bins(
+    frequencies: np.ndarray, low: float, high: float, closed: bool = False
+) -> tuple[int, int]:
+    """First and one-past-last bin with ``low <= f < high`` (``f <= high`` if ``closed``).
+
+    For a frequency axis in ascending order, as ``rfftfreq`` returns it and as
+    ``low_wall_hz`` already reads it. The bins of a band are then one
+    contiguous run, found by bisection: the same bins a comparison of every
+    frequency with the two bounds selects, in the same order, without the
+    two passes over the whole axis that each band used to cost.
+    """
+    start = int(np.searchsorted(frequencies, low, side="left"))
+    stop = int(np.searchsorted(frequencies, high, side="right" if closed else "left"))
+    return start, stop
+
+
 def _no_edge(cutoff_hz: float, frequencies: np.ndarray, samplerate: int) -> bool:
     """True when ``cutoff_hz`` is ``detect_cutoff``'s "nothing found" reading."""
     return (
@@ -67,7 +84,7 @@ def _magnitude_spectrum(
     The expressions are the engine's own, in their original order; nothing here
     may be reassociated, as every cutoff reading rests on them.
     """
-    mono = np.mean(data, axis=1) if data.shape[1] > 1 else data[:, 0]
+    mono = mono_mix(data) if data.shape[1] > 1 else data[:, 0]
     windowed = mono * get_hann_window(len(mono))
     with set_workers(1):
         fft_vals = rfft(windowed)
@@ -123,7 +140,7 @@ def compute_residual_floor_db(
     try:
         data = full_audio
         if data.ndim > 1:
-            data = np.mean(data, axis=1)
+            data = mono_mix(data)
         data = np.asarray(data[: int(max_seconds * samplerate)], dtype=np.float64)
         freq, magnitude_db = _welch_magnitude_db(data, samplerate)
         if freq is None or magnitude_db is None:
@@ -175,17 +192,17 @@ def cell_profile_db(
     bins is NaN. Scales with the sample rate the way ``detect_cutoff`` does.
     """
     ref_low, ref_high, first = _reference_band(samplerate)
-    ref_mask = (frequencies >= ref_low) & (frequencies <= ref_high)
-    if not np.any(ref_mask):
+    ref_from, ref_to = _bins(frequencies, ref_low, ref_high, closed=True)
+    if ref_to <= ref_from:
         return float(first), []
-    reference = float(np.median(magnitude_db[ref_mask]))
+    reference = float(np.median(magnitude_db[ref_from:ref_to]))
     cell = spectral_config.TRANCHE_SIZE
     cells: list[float] = []
     k = first
     while k + cell <= samplerate / 2.0 + 1:
-        sel = (frequencies >= k) & (frequencies < k + cell)
+        low, high = _bins(frequencies, k, k + cell)
         cells.append(
-            float(np.median(magnitude_db[sel]) - reference) if np.any(sel) else float("nan")
+            float(np.median(magnitude_db[low:high]) - reference) if high > low else float("nan")
         )
         k += cell
     return float(first), cells
@@ -625,13 +642,13 @@ def detect_cutoff(
     # Reference zone and scan start, scaled for hi-res (see _reference_band).
     reference_freq_low, reference_freq_high, cutoff_scan_start = _reference_band(samplerate)
 
-    # Focus on frequencies > reference_freq_low
-    high_freq_mask = frequencies > reference_freq_low
-    if not np.any(high_freq_mask):
+    # Focus on frequencies > reference_freq_low (the axis ascends: see _bins)
+    first_high = int(np.searchsorted(frequencies, reference_freq_low, side="right"))
+    if first_high >= len(frequencies):
         return float(frequencies[-1])
 
-    freq_high = frequencies[high_freq_mask]
-    mag_high = magnitude_db[high_freq_mask]
+    freq_high = frequencies[first_high:]
+    mag_high = magnitude_db[first_high:]
 
     # Aggressive smoothing to ignore temporal variations
     if len(mag_high) > 100:
@@ -646,9 +663,9 @@ def detect_cutoff(
     freq_max = freq_high[-1]
 
     # Calculate reference (median energy between reference_freq_low-reference_freq_high)
-    ref_mask = (freq_high >= reference_freq_low) & (freq_high <= reference_freq_high)
-    if np.any(ref_mask):
-        reference_energy = np.percentile(mag_smooth[ref_mask], 50)
+    ref_from, ref_to = _bins(freq_high, reference_freq_low, reference_freq_high, closed=True)
+    if ref_to > ref_from:
+        reference_energy = np.percentile(mag_smooth[ref_from:ref_to], 50)
     else:
         reference_energy = np.max(mag_smooth)
 
@@ -660,11 +677,11 @@ def detect_cutoff(
     consecutive_low = 0
 
     while current_freq < freq_max:
-        tranche_mask = (freq_high >= current_freq) & (freq_high < current_freq + tranche_size_hz)
+        low, high = _bins(freq_high, current_freq, current_freq + tranche_size_hz)
 
-        if np.any(tranche_mask):
+        if high > low:
             # Look at 75th percentile to ensure no peaks
-            tranche_energy = np.percentile(mag_smooth[tranche_mask], 75)
+            tranche_energy = np.percentile(mag_smooth[low:high], 75)
 
             # If this slice is very low
             if tranche_energy < cutoff_threshold:
@@ -888,8 +905,8 @@ def calculate_high_frequency_energy(frequencies: np.ndarray, magnitude: np.ndarr
     Returns:
         Average energy ratio in high frequencies.
     """
-    high_freq_idx = frequencies > spectral_config.HIGH_FREQ_THRESHOLD
-    if not np.any(high_freq_idx):
+    # Ascending axis (see _bins): some bin is above the threshold iff the last is.
+    if len(frequencies) == 0 or not frequencies[-1] > spectral_config.HIGH_FREQ_THRESHOLD:
         return 0.0
 
     # Analysis by 1 kHz slices. The total is the same sum over the same array for
@@ -897,9 +914,9 @@ def calculate_high_frequency_energy(frequencies: np.ndarray, magnitude: np.ndarr
     total_energy = float(np.sum(magnitude**2))
     tranche_energies: list[float] = []
     for f_start in range(spectral_config.HIGH_FREQ_THRESHOLD, int(frequencies[-1]), 1000):
-        f_mask = (frequencies >= f_start) & (frequencies < f_start + 1000)
-        if np.any(f_mask):
-            tranche_energy = float(np.sum(magnitude[f_mask] ** 2))
+        low, high = _bins(frequencies, f_start, f_start + 1000)
+        if high > low:
+            tranche_energy = float(np.sum(magnitude[low:high] ** 2))
             tranche_energies.append(tranche_energy / total_energy if total_energy > 0 else 0.0)
 
     # A real FLAC has energy in ALL slices

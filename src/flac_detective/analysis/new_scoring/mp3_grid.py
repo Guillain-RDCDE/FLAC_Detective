@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..mono import shared_mono
 from .mdct import HOLE_DEPTH_DB, REF_SIZE
 from .rowfilter import row_median
 
@@ -404,7 +405,7 @@ def grid_peak_ratio(audio: np.ndarray, sample_rate: int) -> tuple[float, int]:
     is not an absent one, and a caller must treat NaN as "no reading".
     """
     data = np.asarray(audio)
-    mono = data.mean(axis=1) if data.ndim > 1 else data
+    mono = shared_mono(data) if data.ndim > 1 else data
     n = int(EXCERPT_SECONDS * sample_rate)
     start = max(0, (len(mono) - n) // 2)
     curve = alignment_curve(mono[start : start + n])

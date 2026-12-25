@@ -2,12 +2,13 @@
 
 import logging
 import math
-from typing import cast
+from typing import Any, cast
 
 import numpy as np
 import soundfile as sf
 from scipy import signal
 
+from ...mono import mono_mix
 from ..audio_loader import load_audio_segment
 from .spectral import floor_is_digital_silence
 
@@ -20,6 +21,25 @@ def bandpass_filter(
     """Apply a bandpass filter to the data."""
     sos = signal.butter(order, [lowcut, highcut], btype="bandpass", fs=fs, output="sos")
     return cast(np.ndarray, signal.sosfilt(sos, data))
+
+
+def _segment_in_memory(
+    audio_data: object | None, info: Any, start_sec: float, duration_sec: float
+) -> np.ndarray | None:
+    """The frames ``load_audio_segment`` would read, taken from a complete decode.
+
+    None unless ``audio_data`` is the whole file as ``(frames, channels)``
+    float64, the dtype the file is read at.
+    """
+    if (
+        not isinstance(audio_data, np.ndarray)
+        or audio_data.dtype != np.float64
+        or audio_data.shape != (info.frames, info.channels)
+    ):
+        return None
+    start = int(start_sec * info.samplerate)
+    segment: np.ndarray = audio_data[start : start + int(duration_sec * info.samplerate)]
+    return segment
 
 
 def apply_rule_11_cassette_detection(  # noqa: C901
@@ -50,7 +70,8 @@ def apply_rule_11_cassette_detection(  # noqa: C901
         cutoff_freq: Detected cutoff frequency in Hz.
         cutoff_std: Standard deviation of cutoff frequency.
         sample_rate: Sample rate in Hz.
-        audio_data: Optional pre-loaded audio (unused; kept for call compatibility).
+        audio_data: The file's complete decode, when the pipeline holds it:
+            the 30 seconds are cut from it instead of being read again.
         floor_above_db: What is left above the edge, from the spectrum reader
             (NaN when unknown). At or under ``DEEP_FLOOR_DB`` the band is
             digital silence and test 11A credits no hiss.
@@ -76,16 +97,20 @@ def apply_rule_11_cassette_detection(  # noqa: C901
         start_sec = max(0, (duration - segment_duration) / 2)
         actual_duration = min(segment_duration, duration)
 
-        audio, _sr_loaded = load_audio_segment(
-            file_path, start_sec=start_sec, duration_sec=actual_duration
-        )
+        # The same frames, cut from the decode in hand when it is the whole
+        # file; read from the file otherwise, as always.
+        audio = _segment_in_memory(audio_data, info, start_sec, actual_duration)
+        if audio is None:
+            audio, _sr_loaded = load_audio_segment(
+                file_path, start_sec=start_sec, duration_sec=actual_duration
+            )
 
         if audio is None:
             logger.error("RULE 11: Failed to load the audio segment for analysis.")
             return 0, reasons
 
         if audio.ndim > 1:
-            audio = np.mean(audio, axis=1)
+            audio = mono_mix(audio)
 
         # TEST 11A: Constant Tape Hiss
         if cutoff_freq < 16000:
@@ -142,8 +167,10 @@ def apply_rule_11_cassette_detection(  # noqa: C901
 
         # TEST 11B: Progressive Roll-off
         # ================================
-        # Measure freq response 12-18 kHz
-        freqs = np.linspace(12000, 18000, 20)
+        # Measure freq response 12-18 kHz. The slope below reads the two ends
+        # of the band only, so only those two are filtered: the eighteen
+        # points in between were computed and never read.
+        freqs = np.linspace(12000, 18000, 20)[[0, -1]]
         response = []
 
         for freq in freqs:

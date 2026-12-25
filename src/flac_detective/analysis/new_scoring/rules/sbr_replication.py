@@ -28,6 +28,7 @@ import logging
 
 import numpy as np
 
+from ...mono import shared_mono
 from ..sbr import replication_coherence, replication_trajectory
 from ..stationarity import is_stationary
 
@@ -67,7 +68,7 @@ def apply_rule_17_sbr_replication(
     if audio_data is None or sample_rate is None:
         return 0, [], details
     try:
-        mono = audio_data if audio_data.ndim == 1 else np.mean(audio_data, axis=1)
+        mono = audio_data if audio_data.ndim == 1 else shared_mono(audio_data)
         if is_stationary(mono, int(sample_rate)):
             logger.info("RULE 17: the spectrum does not move (a tone, not music): abstaining")
             return 0, [], details

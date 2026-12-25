@@ -44,6 +44,7 @@ import logging
 
 import numpy as np
 
+from ...mono import shared_mono
 from ..codec_grids import ac3_ratio, celt_ratio, vorbis_switch_ratio
 from ..mdct import best_alignment_stat
 from ..stationarity import is_stationary
@@ -185,7 +186,7 @@ def apply_rule_13_mdct_alignment(
         return 0, [], details
 
     try:
-        mono = audio_data if audio_data.ndim == 1 else np.mean(audio_data, axis=1)
+        mono = audio_data if audio_data.ndim == 1 else shared_mono(audio_data)
         mono = np.ascontiguousarray(mono, dtype=np.float32)
         ratio, offset, hypothesis = best_alignment_stat(mono, int(sample_rate))
     except Exception as exc:

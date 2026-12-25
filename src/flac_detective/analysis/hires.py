@@ -33,6 +33,8 @@ import logging
 
 import numpy as np
 
+from .mono import mono_mix
+
 logger = logging.getLogger(__name__)
 
 # Standard "original" sample rates a fake hi-res file is typically upsampled FROM.
@@ -102,7 +104,7 @@ def detect_upsampling(audio: np.ndarray, samplerate: int) -> dict:  # noqa: C901
 
     data = audio
     if data.ndim > 1:
-        data = np.mean(data, axis=1)
+        data = mono_mix(data)
     data = np.asarray(data[: int(30.0 * samplerate)], dtype=np.float64)
     freq, mag_db = _welch_magnitude_db(data, samplerate)
     if freq is None or mag_db is None:

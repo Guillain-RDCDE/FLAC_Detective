@@ -4,12 +4,12 @@ This is the single source of truth for the version number.
 All other files should reference this file.
 """
 
-__version__ = "2.7.0"
+__version__ = "2.8.0"
 __version_info__ = tuple(int(x) for x in __version__.split("."))
 
 # Release information
-__release_date__ = "2026-12-19"
-__release_name__ = "What the others read"
+__release_date__ = "2026-12-25"
+__release_name__ = "The same numbers, sooner"
 
 # Metadata
 __author__ = "Guillain d'Erceville"
